@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SHA-1 explicado paso a paso — algoritmos_hash</title>
+<meta name="description" content="SHA-1 explicado desde cero: historia, construcción Merkle-Damgård, matemáticas, por qué está roto (SHAttered), y cómo programarlo y romperlo en Python.">
+<link rel="stylesheet" href="assets/js/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="assets/js/vendor/highlight/github-dark.min.css">
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="bar">
+    <a href="index.html" class="brand">algoritmos_<span>hash</span></a>
+    <nav class="mainnav">
+      <a href="index.html">Inicio</a>
+      <span class="group-label">Algoritmos</span>
+      <a href="sha1.html">SHA-1</a>
+      <a href="sha2.html">SHA-2</a>
+      <a href="sha3.html">SHA-3</a>
+      <a href="blake2.html">BLAKE2</a>
+      <a href="blake3.html">BLAKE3</a>
+      <span class="group-label">Seguridad</span>
+      <a href="avalancha.html">Avalancha</a>
+      <a href="colisiones.html">Colisiones</a>
+      <a href="preimagen.html">Preimagen</a>
+      <a href="segunda-preimagen.html">2ª Preimagen</a>
+    </nav>
+    <button id="theme-toggle" class="theme-toggle">🌙 Oscuro</button>
+  </div>
+</header>
+
+<div class="hero">
+  <span class="algo-badge badge-sha1">SHA-1</span>
+  <span class="status critical" style="margin-left:.5rem">Roto — colisiones prácticas desde 2017</span>
+  <h1>SHA-1: la huella de 160 bits que dejó de ser segura</h1>
+  <p class="lede">Secure Hash Algorithm 1. Salida de 160 bits (40 caracteres hexadecimales). Fue el hash más usado del mundo durante 20 años — hasta que Google demostró en 2017 que se le podían encontrar colisiones reales.</p>
+</div>
+
+<main>
+
+<div class="toc">
+  <a href="#historia"><span class="n">1.</span>Historia</a>
+  <a href="#como-funciona"><span class="n">2.</span>Cómo funciona</a>
+  <a href="#matematicas"><span class="n">3.</span>Matemáticas</a>
+  <a href="#variantes"><span class="n">4.</span>Variantes</a>
+  <a href="#parametros"><span class="n">5.</span>Parámetros y rendimiento</a>
+  <a href="#ejemplos"><span class="n">6.</span>Ejemplos progresivos</a>
+  <a href="#juego"><span class="n">7.</span>Pruébalo / juega</a>
+  <a href="#seguridad"><span class="n">8.</span>¿Se puede romper?</a>
+  <a href="#python-programar"><span class="n">9.</span>Programarlo en Python</a>
+  <a href="#python-romper"><span class="n">10.</span>Romperlo en Python</a>
+</div>
+
+<section class="section" id="historia">
+  <h2><span class="num">1.</span>Historia y contexto</h2>
+  <p>
+    SHA-1 lo diseñó la <b>NSA</b> y lo publicó el NIST en 1995 (FIPS 180-1), como corrección de un
+    diseño anterior de 1993 —hoy llamado <b>SHA-0</b>— que tenía un fallo de difusión nunca explicado
+    públicamente por la NSA. La única diferencia entre SHA-0 y SHA-1 es una <b>rotación de un bit</b>
+    añadida en la expansión del mensaje: ese único bit fue suficiente para cerrar un ataque de
+    colisión que sí funcionaba contra SHA-0.
+  </p>
+  <p>
+    Durante dos décadas SHA-1 fue el hash por defecto de Git, de los certificados TLS/SSL, de PGP y
+    de innumerables protocolos. El NIST ya avisó en 2011 de que debía retirarse de las firmas
+    digitales, pero fue la prueba de 2017 (ver sección 8) la que aceleró su abandono definitivo.
+  </p>
+</section>
+
+<section class="section" id="como-funciona">
+  <h2><span class="num">2.</span>Cómo funciona, paso a paso</h2>
+  <p><b>Analogía sencilla:</b> imagina una trituradora de papel industrial. Metes cualquier cantidad
+  de hojas (tu mensaje) y siempre sale la misma cantidad de confeti (160 bits). Dos documentos
+  distintos deberían producir siempre confeti visiblemente distinto, y es —en teoría— imposible
+  reconstruir el documento original a partir del confeti.</p>
+
+  <h3>2.1 Relleno (padding)</h3>
+  <p>El mensaje se completa para que su longitud sea múltiplo de 512 bits, añadiendo:</p>
+  <ol>
+    <li>un bit <code>1</code>,</li>
+    <li>tantos bits <code>0</code> como haga falta,</li>
+    <li>la longitud original del mensaje codificada en 64 bits.</li>
+  </ol>
+
+  <h3>2.2 Construcción Merkle–Damgård</h3>
+  <p>El mensaje ya relleno se corta en bloques de 512 bits. Cada bloque pasa por una <b>función de
+  compresión</b> <code>f</code> que combina el bloque con el estado (160 bits) que viene del bloque
+  anterior. El primer estado es un valor inicial fijo (<abbr title="Initialization Vector">IV</abbr>)
+  publicado en el estándar.</p>
+  <div id="diagram-md"></div>
+
+  <h3>2.3 Dentro de la función de compresión</h3>
+  <p>
+    Cada bloque de 512 bits se ve como 16 palabras de 32 bits <code>w₀..w₁₅</code>. Un
+    <b>"message schedule"</b> las expande a 80 palabras. Después se ejecutan <b>80 rondas</b>
+    (4 grupos de 20) que mezclan 5 registros de estado <code>a,b,c,d,e</code> usando rotaciones,
+    XOR y sumas módulo 2³².
+  </p>
+</section>
+
+<section class="section" id="matematicas">
+  <h2><span class="num">3.</span>Matemáticas formales</h2>
+  <p>Expansión del mensaje (para <code>t = 16..79</code>):</p>
+  <p>$$ w_t = \operatorname{rotl}^1\left(w_{t-3} \oplus w_{t-8} \oplus w_{t-14} \oplus w_{t-16}\right) $$</p>
+  <p>Función no lineal por grupo de 20 rondas:</p>
+  <p>$$ f_t(b,c,d) = \begin{cases}
+    (b \land c) \lor (\lnot b \land d) & 0 \le t \le 19 \\
+    b \oplus c \oplus d & 20 \le t \le 39 \\
+    (b \land c) \lor (b \land d) \lor (c \land d) & 40 \le t \le 59 \\
+    b \oplus c \oplus d & 60 \le t \le 79
+  \end{cases} $$</p>
+  <p>Actualización de cada ronda (todas las sumas son módulo 2³²):</p>
+  <p>$$ \mathrm{temp} = \operatorname{rotl}^5(a) + f_t(b,c,d) + e + k_t + w_t $$</p>
+  <p>$$ (a,b,c,d,e) \leftarrow (\mathrm{temp},\; a,\; \operatorname{rotl}^{30}(b),\; c,\; d) $$</p>
+  <p>donde <code>rotl<sup>n</sup></code> es la rotación circular de bits a la izquierda en <code>n</code>
+  posiciones y <code>k_t</code> es una de las 4 constantes fijas del estándar. Tras 80 rondas, el
+  estado final se suma al estado de entrada del bloque — esto es lo que hace que la construcción
+  sea "encadenada" (Merkle–Damgård).</p>
+</section>
+
+<section class="section" id="variantes">
+  <h2><span class="num">4.</span>Variantes</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Variante</th><th>Año</th><th>Estado</th><th>Diferencia</th></tr></thead>
+      <tbody>
+        <tr><td>SHA-0</td><td>1993</td><td><span class="status critical">Retirado</span></td><td>Sin la rotación de 1 bit en el "message schedule"; vulnerable a colisiones ya en los 2000s.</td></tr>
+        <tr><td>SHA-1</td><td>1995</td><td><span class="status critical">Roto (colisiones)</span></td><td>Añade <code>rotl¹</code> al calcular <code>w_t</code>. El estándar vigente.</td></tr>
+        <tr><td>HMAC-SHA1</td><td>1997 (RFC 2104)</td><td><span class="status warning">Uso desaconsejado</span></td><td>SHA-1 como función interna de un código de autenticación de mensajes; no se ve afectado por el ataque de colisiones, pero se recomienda migrar por precaución.</td></tr>
+        <tr><td>sha1dc</td><td>2017</td><td><span class="status good">Mitigación, no un hash nuevo</span></td><td>La misma SHA-1, pero detecta en tiempo real si la entrada sigue el patrón de un ataque de colisión conocido (lo usa Git desde 2017).</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="section" id="parametros">
+  <h2><span class="num">5.</span>Parámetros y rendimiento</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Parámetro</th><th>Valor</th></tr></thead>
+      <tbody>
+        <tr><td>Tamaño de bloque</td><td>512 bits</td></tr>
+        <tr><td>Tamaño de palabra</td><td>32 bits</td></tr>
+        <tr><td>Estado interno</td><td>160 bits (5 × 32 bits)</td></tr>
+        <tr><td>Número de rondas</td><td>80</td></tr>
+        <tr><td>Tamaño de salida</td><td>160 bits</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Rendimiento medido con <code>hashlib</code> de Python en la máquina donde se construyó esta web (un solo núcleo, hashing de 1 MiB de datos repetido; los números reales varían mucho según CPU y si hay aceleración por hardware como <b>SHA-NI</b>):</p>
+  <div id="perf-chart"></div>
+  <p class="lede">Puedes reproducir esta medición tú mismo — el script está en la sección 9.</p>
+</section>
+
+<section class="section" id="ejemplos">
+  <h2><span class="num">6.</span>Ejemplos progresivos</h2>
+  <h3>6.1 Lo más básico: hash de cadenas cortas</h3>
+  <div id="basic-examples" class="table-wrap"></div>
+
+  <h3>6.2 El efecto avalancha en acción</h3>
+  <p>Cambia un solo carácter abajo y observa cuántos de los 160 bits cambian (lo ideal, y lo que ocurre en la práctica, es ≈50%):</p>
+  <div id="avalanche-demo"></div>
+
+  <h3>6.3 Un vistazo al proceso interno</h3>
+  <p>Ejecuta este script para ver, con un mensaje de ejemplo, el relleno exacto que se añade y las primeras palabras expandidas del "message schedule" antes de las 80 rondas:</p>
+  <div id="internals-code"></div>
+</section>
+
+<section class="section" id="juego">
+  <h2><span class="num">7.</span>Pruébalo / juega</h2>
+  <h3>7.1 Calculadora en vivo</h3>
+  <div id="playground-sha1"></div>
+
+  <h3>7.2 Minijuego: "mina" un bloque</h3>
+  <p>Igual que en Bitcoin (que usa SHA-256, pero la idea es idéntica): busca un número (nonce) que,
+  añadido a tu texto, haga que el hash empiece por varios ceros en hexadecimal. Cada cero extra
+  multiplica la dificultad por 16.</p>
+  <div id="mining-sha1"></div>
+</section>
+
+<section class="section" id="seguridad">
+  <h2><span class="num">8.</span>¿Se puede romper SHA-1?</h2>
+  <div class="callout danger">
+    <span class="label">Colisiones: SÍ, de forma práctica</span>
+    <p style="margin:0">
+      En febrero de 2017, investigadores de Google y del CWI de Ámsterdam publicaron <b>SHAttered</b>:
+      dos archivos PDF distintos con el mismo hash SHA-1. El coste fue de aproximadamente
+      <code>2^63.1</code> evaluaciones de SHA-1 — unos 6 500 años de CPU y 100 años de GPU repartidos
+      en la nube, con un coste estimado en su momento de ~110 000 $. En 2020 el ataque
+      "Shambles" abarató una colisión con prefijo elegido a menos de 45 000 $. Ambos números caen muy
+      por debajo del límite genérico de <code>2^80</code> que se esperaría de un hash de 160 bits
+      sin debilidades — la prueba de que el diseño interno de SHA-1 tiene un atajo matemático real.
+    </p>
+  </div>
+  <div class="callout good">
+    <span class="label">Preimagen: no, sigue fuera de alcance</span>
+    <p style="margin:0">
+      Encontrar un mensaje concreto que produzca un hash SHA-1 dado (preimagen) sigue costando del
+      orden de <code>2^160</code> intentos — nadie ha publicado un atajo. Por eso SHA-1 todavía se
+      usa (con reservas) donde solo importa la resistencia a preimagen y no la resistencia a
+      colisiones, como en Git (con la mitigación <code>sha1dc</code>).
+    </p>
+  </div>
+  <p>
+    Por eso NIST retiró SHA-1 de las firmas digitales en 2011, los navegadores dejaron de aceptar
+    certificados TLS firmados con SHA-1 en 2017, y hoy se considera <b>criptográficamente roto para
+    cualquier uso que dependa de resistencia a colisiones</b> (firmas, certificados, verificación de
+    integridad adversarial). Sigue siendo aceptable para usos no adversariales, como checksums de
+    integridad accidental.
+  </p>
+</section>
+
+<section class="section" id="python-programar">
+  <h2><span class="num">9.</span>Programarlo en Python</h2>
+  <p>La librería estándar <code>hashlib</code> ya implementa SHA-1 de forma nativa (funciona igual en Pyodide, así que puedes ejecutarlo aquí mismo):</p>
+  <div id="py-basic"></div>
+
+  <p>El script de medición de rendimiento usado en la sección 5:</p>
+  <div id="py-benchmark"></div>
+</section>
+
+<section class="section" id="python-romper">
+  <h2><span class="num">10.</span>Romperlo en Python</h2>
+
+  <h3>10.1 Fuerza bruta de preimagen (versión truncada)</h3>
+  <p>Sobre el SHA-1 real (160 bits) esto tardaría más que la edad del universo (ver la
+  <a href="preimagen.html">página de preimagen</a>). Para verlo funcionar en segundos, lo hacemos
+  sobre una versión truncada a pocos bits:</p>
+  <div id="py-preimage"></div>
+
+  <h3>10.2 Paradoja del cumpleaños: encontrar una colisión truncada</h3>
+  <div id="py-birthday"></div>
+
+  <h3>10.3 El ataque real: extensión de longitud (length-extension)</h3>
+  <p>
+    Este es el ataque que de verdad importa en la práctica para SHA-1/SHA-2: si un sistema calcula
+    <code>MAC = SHA1(clave || mensaje)</code> para "firmar" un mensaje, un atacante que solo conoce
+    <code>MAC</code>, el <code>mensaje</code> y la <b>longitud</b> de <code>clave</code> (no su
+    valor) puede calcular <code>SHA1(clave || mensaje || relleno || extra)</code> para cualquier
+    <code>extra</code> que quiera — <b>sin conocer la clave</b>. Es posible porque el hash final de
+    SHA-1 es literalmente el estado interno tras el último bloque: seguir "dando vueltas" a la
+    función de compresión desde ese estado es indistinguible de continuar el hash original.
+  </p>
+  <div id="py-length-extension"></div>
+  <div class="callout warn">
+    <span class="label">Mitigación</span>
+    <p style="margin:0">Por esto nunca se debe construir un MAC como <code>H(clave||mensaje)</code>.
+    El estándar correcto es <b>HMAC</b> (<code>H(clave ⊕ opad || H(clave ⊕ ipad || mensaje))</code>),
+    inmune a este ataque porque el atacante nunca ve el hash intermedio real de la clave.
+    SHA-3 y BLAKE2/BLAKE3 tampoco son vulnerables a esto por diseño (ver sección 10 de sus páginas).</p>
+  </div>
+</section>
+
+</main>
+
+<footer class="site-footer">
+  <p>Proyecto educativo <strong>algoritmos_hash</strong>.</p>
+  <p><a href="https://github.com/melvinfranco99/algoritmos_hash" target="_blank" rel="noopener">Código fuente en GitHub</a></p>
+</footer>
+
+<script src="assets/js/vendor/hash-wasm.min.js" defer></script>
+<script src="assets/js/vendor/sha3.min.js" defer></script>
+<script src="assets/js/hashutils.js" defer></script>
+<script src="assets/js/widgets.js" defer></script>
+<script src="assets/js/pyrunner.js" defer></script>
+<script src="assets/js/vendor/katex/katex.min.js" defer></script>
+<script src="assets/js/vendor/katex/auto-render.min.js" defer></script>
+<script src="assets/js/vendor/highlight/highlight.min.js" defer></script>
+<script src="assets/js/main.js" defer></script>
+<script defer>
+window.addEventListener("DOMContentLoaded", function () {
+  Widgets.renderMerkleDamgard(document.getElementById("diagram-md"), { blocks: 3 });
+
+  Widgets.renderBarChart(document.getElementById("perf-chart"), [
+    { label: "SHA-1", value: 1937, color: "var(--sha1)" },
+    { label: "SHA-256", value: 1599, color: "var(--sha2)" },
+    { label: "SHA3-256", value: 410, color: "var(--sha3)" },
+    { label: "BLAKE2b", value: 648, color: "var(--blake2)" },
+    { label: "BLAKE3", value: 7176, color: "var(--blake3)" },
+  ], { unit: " MB/s", ariaLabel: "Rendimiento comparado en MB/s" });
+
+  var basicAlgo = HashUtils.ALGORITHMS.find(a => a.id === "sha1");
+  Promise.all(["", "hola", "Hola"].map(t => basicAlgo.fn(t))).then(function (hs) {
+    document.getElementById("basic-examples").innerHTML =
+      "<table><thead><tr><th>Entrada</th><th>SHA-1</th></tr></thead><tbody>" +
+      ["", "hola", "Hola"].map((t, i) => `<tr><td><code>${t === "" ? "'' (cadena vacía)" : t}</code></td><td style="font-family:var(--font-mono);font-size:.82rem">${hs[i]}</td></tr>`).join("") +
+      "</tbody></table>";
+  });
+
+  Widgets.AvalancheCompare(document.getElementById("avalanche-demo"), {
+    algos: [basicAlgo], base: "Hola Mundo 2026", modified: "Hola Mundo 2027",
+  });
+
+  Widgets.HashPlayground(document.getElementById("playground-sha1"), { algos: [basicAlgo], initial: "Escribe aquí" });
+  Widgets.MiningGame(document.getElementById("mining-sha1"), { algo: "sha1", prefix: "bloque-sha1-" });
+
+  PyRunner.codeBlock(document.getElementById("internals-code"), {
+    title: "sha1_internals.py — relleno y expansión del mensaje",
+    code: `
+import struct
+
+def rotl(n, b):
+    return ((n << b) | (n >> (32 - b))) & 0xffffffff
+
+def sha1_padding(msg_len_bytes):
+    ml_bits = msg_len_bytes * 8
+    pad = b"\\x80"
+    while (msg_len_bytes + len(pad)) % 64 != 56:
+        pad += b"\\x00"
+    pad += struct.pack(">Q", ml_bits)
+    return pad
+
+mensaje = b"algoritmos_hash"
+relleno = sha1_padding(len(mensaje))
+bloque = mensaje + relleno
+print("mensaje  :", mensaje)
+print("longitud :", len(mensaje), "bytes ->", len(mensaje) * 8, "bits")
+print("relleno  :", relleno.hex())
+print("bloque final (debe ser múltiplo de 64 bytes):", len(bloque), "bytes")
+
+w = list(struct.unpack(">16I", bloque[:64])) + [0] * 64
+for t in range(16, 80):
+    w[t] = rotl(w[t-3] ^ w[t-8] ^ w[t-14] ^ w[t-16], 1)
+
+print()
+print("primeras 4 palabras w0..w3      :", [hex(x) for x in w[:4]])
+print("primeras expandidas w16..w19    :", [hex(x) for x in w[16:20]])
+`,
+  });
+
+  PyRunner.codeBlock(document.getElementById("py-basic"), {
+    title: "sha1_basico.py",
+    code: `
+import hashlib, hmac
+
+mensaje = "Hola, algoritmos_hash".encode("utf-8")
+print("SHA-1:", hashlib.sha1(mensaje).hexdigest())
+
+clave = b"clave-secreta"
+mac = hmac.new(clave, mensaje, hashlib.sha1).hexdigest()
+print("HMAC-SHA1:", mac)
+`,
+  });
+
+  PyRunner.codeBlock(document.getElementById("py-benchmark"), {
+    title: "benchmark.py",
+    code: `
+import hashlib, time
+
+data = bytes(1024 * 1024)  # 1 MiB
+
+def bench(fn, reps=20):
+    t0 = time.perf_counter()
+    for _ in range(reps):
+        fn(data)
+    t1 = time.perf_counter()
+    return reps * len(data) / (t1 - t0) / 1e6
+
+print("SHA-1   :", round(bench(lambda d: hashlib.sha1(d).digest())), "MB/s")
+print("SHA-256 :", round(bench(lambda d: hashlib.sha256(d).digest())), "MB/s")
+print("SHA3-256:", round(bench(lambda d: hashlib.sha3_256(d).digest())), "MB/s")
+print("BLAKE2b :", round(bench(lambda d: hashlib.blake2b(d).digest())), "MB/s")
+print("(nota: en Pyodide suele ser más lento que en tu Python local por la capa de WebAssembly)")
+`,
+  });
+
+  PyRunner.codeBlock(document.getElementById("py-preimage"), {
+    title: "preimagen_fuerza_bruta.py",
+    code: `
+import hashlib, random, string, time
+
+BITS = 20  # truncamos a 20 bits para que tarde segundos, no milenios
+NIBBLES = BITS // 4
+
+secreto = "no-lo-sabes"
+objetivo = hashlib.sha1(secreto.encode()).hexdigest()[:NIBBLES]
+print(f"Buscando una preimagen para los primeros {BITS} bits: {objetivo}")
+
+inicio = time.time()
+intentos = 0
+while True:
+    candidato = "".join(random.choices(string.ascii_letters + string.digits, k=12))
+    h = hashlib.sha1(candidato.encode()).hexdigest()[:NIBBLES]
+    intentos += 1
+    if h == objetivo:
+        print(f"¡Encontrado! '{candidato}' -> {h}")
+        print(f"intentos: {intentos}, tiempo: {time.time()-inicio:.2f}s")
+        break
+`,
+  });
+
+  PyRunner.codeBlock(document.getElementById("py-birthday"), {
+    title: "cumpleanos_colision.py",
+    code: `
+import hashlib, random, string
+
+BITS = 24
+NIBBLES = BITS // 4
+vistos = {}
+intentos = 0
+
+while True:
+    candidato = "".join(random.choices(string.ascii_letters, k=10))
+    h = hashlib.sha1(candidato.encode()).hexdigest()[:NIBBLES]
+    intentos += 1
+    if h in vistos:
+        print(f"Colision tras {intentos} intentos:")
+        print(" ", vistos[h], "->", h)
+        print(" ", candidato, "->", h)
+        break
+    vistos[h] = candidato
+
+esperado = int(1.25 * (2 ** BITS) ** 0.5)
+print(f"Teoria (paradoja del cumpleanos): ~{esperado} intentos esperados")
+`,
+  });
+
+  PyRunner.codeBlock(document.getElementById("py-length-extension"), {
+    title: "length_extension_sha1.py",
+    code: `
+import struct, hashlib
+
+def rotl(n, b):
+    return ((n << b) | (n >> (32 - b))) & 0xffffffff
+
+def sha1_pad(msg_len_bytes):
+    ml_bits = msg_len_bytes * 8
+    pad = b"\\x80"
+    while (msg_len_bytes + len(pad)) % 64 != 56:
+        pad += b"\\x00"
+    pad += struct.pack(">Q", ml_bits)
+    return pad
+
+def sha1_compress(state, chunk):
+    h0, h1, h2, h3, h4 = state
+    w = list(struct.unpack(">16I", chunk)) + [0] * 64
+    for i in range(16, 80):
+        w[i] = rotl(w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16], 1)
+    a, b, c, d, e = h0, h1, h2, h3, h4
+    for i in range(80):
+        if i < 20:
+            f, k = (b & c) | (~b & d & 0xffffffff), 0x5A827999
+        elif i < 40:
+            f, k = b ^ c ^ d, 0x6ED9EBA1
+        elif i < 60:
+            f, k = (b & c) | (b & d) | (c & d), 0x8F1BBCDC
+        else:
+            f, k = b ^ c ^ d, 0xCA62C1D6
+        temp = (rotl(a, 5) + f + e + k + w[i]) & 0xffffffff
+        e, d, c, b, a = d, c, rotl(b, 30), a, temp
+    return ((h0+a) & 0xffffffff, (h1+b) & 0xffffffff, (h2+c) & 0xffffffff,
+            (h3+d) & 0xffffffff, (h4+e) & 0xffffffff)
+
+def sha1_continue(state, extra, processed_len_bytes):
+    total_len = processed_len_bytes + len(extra)
+    padded = extra + sha1_pad(total_len)
+    for i in range(0, len(padded), 64):
+        state = sha1_compress(state, padded[i:i+64])
+    return state
+
+def to_hex(state):
+    return "".join(f"{x:08x}" for x in state)
+
+# --- el "servidor" calcula un MAC ingenuo (NO usar esto en producción: usar HMAC) ---
+clave = b"clave-secreta-de-32-bytes-mas-o-menos"
+mensaje = b"user=invitado&admin=false"
+mac_publico = hashlib.sha1(clave + mensaje).hexdigest()
+print("MAC publicado          :", mac_publico)
+print("(el atacante NO conoce 'clave', solo su longitud y el MAC)")
+
+# --- el atacante, sin conocer la clave, falsifica un mensaje extendido ---
+longitud_clave_supuesta = len(clave)  # a veces se puede adivinar o está acotada
+estado_robado = tuple(int(mac_publico[i:i+8], 16) for i in range(0, 40, 8))
+relleno_intermedio = sha1_pad(longitud_clave_supuesta + len(mensaje))
+extra = b"&admin=true"
+
+estado_falsificado = sha1_continue(estado_robado, extra, longitud_clave_supuesta + len(mensaje) + len(relleno_intermedio))
+mac_falsificado = to_hex(estado_falsificado)
+mensaje_falsificado = mensaje + relleno_intermedio + extra
+
+print("mensaje falsificado     :", mensaje_falsificado)
+print("MAC falsificado (atacante, SIN la clave):", mac_falsificado)
+
+# --- el verificador SÍ conoce la clave y comprueba de forma honesta ---
+mac_real = hashlib.sha1(clave + mensaje_falsificado).hexdigest()
+print("MAC real (verificador, CON la clave)    :", mac_real)
+print("¿Coinciden? ->", mac_falsificado == mac_real)
+`,
+  });
+});
+</script>
+</body>
+</html>

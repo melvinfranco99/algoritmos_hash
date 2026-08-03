@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resistencia a preimagen — algoritmos_hash</title>
+<meta name="description" content="Qué es la resistencia a preimagen, por qué cuesta 2^n y no 2^(n/2), tabla de tiempos estimados con distinta potencia de cómputo, un juego contrarreloj y Python.">
+<link rel="stylesheet" href="assets/js/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="assets/js/vendor/highlight/github-dark.min.css">
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="bar">
+    <a href="index.html" class="brand">algoritmos_<span>hash</span></a>
+    <nav class="mainnav">
+      <a href="index.html">Inicio</a>
+      <span class="group-label">Algoritmos</span>
+      <a href="sha1.html">SHA-1</a>
+      <a href="sha2.html">SHA-2</a>
+      <a href="sha3.html">SHA-3</a>
+      <a href="blake2.html">BLAKE2</a>
+      <a href="blake3.html">BLAKE3</a>
+      <span class="group-label">Seguridad</span>
+      <a href="avalancha.html">Avalancha</a>
+      <a href="colisiones.html">Colisiones</a>
+      <a href="preimagen.html">Preimagen</a>
+      <a href="segunda-preimagen.html">2ª Preimagen</a>
+    </nav>
+    <button id="theme-toggle" class="theme-toggle">🌙 Oscuro</button>
+  </div>
+</header>
+
+<div class="hero">
+  <div class="kicker">Estudio de seguridad · 3 de 4</div>
+  <h1>🎯 Resistencia a preimagen</h1>
+  <p class="lede">Dado un hash concreto, encontrar CUALQUIER mensaje que lo produzca. A diferencia
+  de las colisiones, aquí no hay atajo de cumpleaños: el coste genérico es <code>2^n</code>
+  completo — y por eso 256 bits son, en la práctica, sinónimo de "imposible para siempre".</p>
+</div>
+
+<main>
+
+<div class="toc">
+  <a href="#definicion"><span class="n">1.</span>Definición formal</a>
+  <a href="#por-que-2n"><span class="n">2.</span>¿Por qué 2^n y no 2^(n/2)?</a>
+  <a href="#tabla-tiempos"><span class="n">3.</span>Tabla de tiempos estimados</a>
+  <a href="#salado"><span class="n">4.</span>El caso práctico: contraseñas y sal</a>
+  <a href="#juego"><span class="n">5.</span>Juego contrarreloj</a>
+  <a href="#python"><span class="n">6.</span>Python</a>
+</div>
+
+<section class="section" id="definicion">
+  <h2><span class="num">1.</span>Definición formal</h2>
+  <p>Dado un hash <code>h</code> (que puede provenir de un mensaje desconocido para el atacante),
+  la resistencia a preimagen exige que sea inviable encontrar cualquier <code>m</code> tal que:</p>
+  <p>$$ H(m) = h $$</p>
+  <p>Es la propiedad más básica y, a la vez, la más difícil de romper de las tres: no existe ningún
+  atajo genérico conocido mejor que probar mensajes al azar (o sistemáticamente) hasta acertar.</p>
+</section>
+
+<section class="section" id="por-que-2n">
+  <h2><span class="num">2.</span>¿Por qué 2^n y no 2^(n/2)?</h2>
+  <p>
+    En una colisión, el atacante elige <b>ambos</b> mensajes y compara todos los pares entre sí — de
+    ahí el atajo cuadrático de la paradoja del cumpleaños (ver <a href="colisiones.html">esa
+    página</a>). En una preimagen, el objetivo <code>h</code> ya está fijado de antemano: cada
+    intento es una comparación contra un único valor fijo, sin ningún efecto de "pares". La
+    probabilidad de acertar en un intento es <code>1/2^n</code>, y hacen falta del orden de
+    <code>2^n</code> intentos para tener una probabilidad razonable de éxito — sin atajo posible.
+  </p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Propiedad</th><th class="num">Coste genérico</th><th>¿Por qué?</th></tr></thead>
+      <tbody>
+        <tr><td>Preimagen</td><td class="num">2^n</td><td>El objetivo está fijado; no hay pares que comparar entre sí.</td></tr>
+        <tr><td>Colisión</td><td class="num">2^(n/2)</td><td>Cualquier par entre los intentos sirve — crecen cuadráticamente.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="section" id="tabla-tiempos">
+  <h2><span class="num">3.</span>Tabla de tiempos estimados</h2>
+  <p>Tiempo medio (la mitad de <code>2^n</code> intentos) para encontrar una preimagen, según la
+  potencia de cómputo disponible:</p>
+  <div id="tabla-potencia" class="table-wrap"></div>
+  <p class="lede">Incluso con toda la potencia combinada de la red de Bitcoin —el mayor sistema de
+  cómputo especializado jamás construido, dedicado en exclusiva a calcular SHA-256— romper una
+  preimagen de 256 bits seguiría tardando muchísimo más que la edad del universo.</p>
+</section>
+
+<section class="section" id="salado">
+  <h2><span class="num">4.</span>El caso práctico: contraseñas y sal</h2>
+  <p>
+    En teoría, invertir un hash de contraseñas de 256 bits es inviable. En la práctica, las
+    contraseñas humanas no son 256 bits de aleatoriedad — son palabras de un diccionario limitado.
+    Un atacante no ataca el hash en abstracto: precalcula el hash de millones de contraseñas
+    típicas (un <b>diccionario</b> o una <b>rainbow table</b>) y compara. La defensa no es "usar un
+    hash más grande", sino añadir una <b>sal</b> (salt) aleatoria distinta por usuario, que obliga a
+    repetir todo el precálculo para cada cuenta, y usar funciones deliberadamente lentas como
+    <b>Argon2</b> (basado en BLAKE2) en vez de un hash rápido de propósito general.
+  </p>
+</section>
+
+<section class="section" id="juego">
+  <h2><span class="num">5.</span>Juego contrarreloj</h2>
+  <p>Se genera un hash secreto truncado a N bits; tu navegador (en un hilo aparte, sin congelar la página) intentará encontrar cualquier texto que lo reproduzca:</p>
+  <div id="bruteforce-game"></div>
+</section>
+
+<section class="section" id="python">
+  <h2><span class="num">6.</span>Python</h2>
+  <div id="py-preimage"></div>
+</section>
+
+</main>
+
+<footer class="site-footer">
+  <p>Proyecto educativo <strong>algoritmos_hash</strong>.</p>
+  <p><a href="https://github.com/melvinfranco99/algoritmos_hash" target="_blank" rel="noopener">Código fuente en GitHub</a></p>
+</footer>
+
+<script src="assets/js/vendor/hash-wasm.min.js" defer></script>
+<script src="assets/js/vendor/sha3.min.js" defer></script>
+<script src="assets/js/hashutils.js" defer></script>
+<script src="assets/js/widgets.js" defer></script>
+<script src="assets/js/pyrunner.js" defer></script>
+<script src="assets/js/vendor/katex/katex.min.js" defer></script>
+<script src="assets/js/vendor/katex/auto-render.min.js" defer></script>
+<script src="assets/js/vendor/highlight/highlight.min.js" defer></script>
+<script src="assets/js/main.js" defer></script>
+<script defer>
+window.addEventListener("DOMContentLoaded", function () {
+  var potencias = [
+    { nombre: "Portátil (~10⁸ hashes/seg)", rate: 1e8 },
+    { nombre: "Servidor potente (~10¹⁰ hashes/seg)", rate: 1e10 },
+    { nombre: "Cluster en la nube (~10¹⁵ hashes/seg)", rate: 1e15 },
+    { nombre: "Toda la red de Bitcoin, ~10²¹ h/seg (SHA-256, hardware dedicado)", rate: 1e21 },
+  ];
+  var bitsList = [32, 48, 64, 80, 96, 128, 160, 224, 256];
+  var rows = "";
+  bitsList.forEach(function (b) {
+    rows += "<tr><td class='num'>" + b + "</td>";
+    potencias.forEach(function (p) {
+      var avgTries = Math.pow(2, b - 1);
+      var seconds = avgTries / p.rate;
+      rows += "<td class='num'>" + Widgets.humanTime(seconds) + "</td>";
+    });
+    rows += "</tr>";
+  });
+  document.getElementById("tabla-potencia").innerHTML =
+    "<table><thead><tr><th class='num'>Bits</th>" +
+    potencias.map(p => "<th class='num'>" + p.nombre + "</th>").join("") +
+    "</tr></thead><tbody>" + rows + "</tbody></table>";
+
+  Widgets.BruteForceGame(document.getElementById("bruteforce-game"), { algo: "sha256", bits: 16 });
+
+  PyRunner.codeBlock(document.getElementById("py-preimage"), {
+    title: "preimagen.py",
+    code: `
+import hashlib, random, string, time
+
+def tiempo_estimado(bits, hashes_por_segundo):
+    intentos_promedio = 2 ** (bits - 1)
+    segundos = intentos_promedio / hashes_por_segundo
+    anios = segundos / (365.25 * 24 * 3600)
+    return segundos, anios
+
+for bits in (64, 128, 256):
+    s, a = tiempo_estimado(bits, 1e10)  # 10 mil millones de hashes/seg
+    print(f"{bits:3d} bits, a 10^10 hashes/seg -> {a:.3e} años")
+
+print()
+print("--- demo real: fuerza bruta sobre SHA-256 truncado ---")
+BITS = 20
+NIBBLES = BITS // 4
+secreto = "no-lo-sabes"
+objetivo = hashlib.sha256(secreto.encode()).hexdigest()[:NIBBLES]
+print(f"Buscando preimagen para los primeros {BITS} bits: {objetivo}")
+
+inicio = time.time()
+intentos = 0
+while True:
+    candidato = "".join(random.choices(string.ascii_letters + string.digits, k=12))
+    h = hashlib.sha256(candidato.encode()).hexdigest()[:NIBBLES]
+    intentos += 1
+    if h == objetivo:
+        tasa = intentos / (time.time() - inicio)
+        print(f"¡Encontrado! '{candidato}' -> {h}")
+        print(f"intentos: {intentos}, velocidad medida: {tasa:.0f} hashes/seg")
+        print(f"a esa velocidad, 256 bits tardarian {2**255/tasa:.3e} segundos")
+        break
+`,
+  });
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SHA-3 (Keccak) explicado paso a paso — algoritmos_hash</title>
+<meta name="description" content="SHA-3 / Keccak explicado desde cero: la construcción esponja, por qué no es vulnerable a extensión de longitud, matemáticas de Keccak-f, y cómo programarlo y atacarlo en Python.">
+<link rel="stylesheet" href="assets/js/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="assets/js/vendor/highlight/github-dark.min.css">
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="bar">
+    <a href="index.html" class="brand">algoritmos_<span>hash</span></a>
+    <nav class="mainnav">
+      <a href="index.html">Inicio</a>
+      <span class="group-label">Algoritmos</span>
+      <a href="sha1.html">SHA-1</a>
+      <a href="sha2.html">SHA-2</a>
+      <a href="sha3.html">SHA-3</a>
+      <a href="blake2.html">BLAKE2</a>
+      <a href="blake3.html">BLAKE3</a>
+      <span class="group-label">Seguridad</span>
+      <a href="avalancha.html">Avalancha</a>
+      <a href="colisiones.html">Colisiones</a>
+      <a href="preimagen.html">Preimagen</a>
+      <a href="segunda-preimagen.html">2ª Preimagen</a>
+    </nav>
+    <button id="theme-toggle" class="theme-toggle">🌙 Oscuro</button>
+  </div>
+</header>
+
+<div class="hero">
+  <span class="algo-badge badge-sha3">SHA-3</span>
+  <span class="status good" style="margin-left:.5rem">Seguro — diseño estructuralmente distinto</span>
+  <h1>SHA-3: el hash que no se parece en nada a los anteriores</h1>
+  <p class="lede">Basado en el algoritmo Keccak, ganador del concurso público que organizó el NIST entre 2007 y 2012. Abandona por completo la construcción Merkle–Damgård de SHA-1/SHA-2 en favor de una "esponja" — precisamente para no heredar sus posibles debilidades.</p>
+</div>
+
+<main>
+
+<div class="toc">
+  <a href="#historia"><span class="n">1.</span>Historia</a>
+  <a href="#como-funciona"><span class="n">2.</span>Cómo funciona</a>
+  <a href="#matematicas"><span class="n">3.</span>Matemáticas</a>
+  <a href="#variantes"><span class="n">4.</span>Variantes</a>
+  <a href="#parametros"><span class="n">5.</span>Parámetros y rendimiento</a>
+  <a href="#ejemplos"><span class="n">6.</span>Ejemplos progresivos</a>
+  <a href="#juego"><span class="n">7.</span>Pruébalo / juega</a>
+  <a href="#seguridad"><span class="n">8.</span>¿Se puede romper?</a>
+  <a href="#python-programar"><span class="n">9.</span>Programarlo en Python</a>
+  <a href="#python-romper"><span class="n">10.</span>Romperlo en Python</a>
+</div>
+
+<section class="section" id="historia">
+  <h2><span class="num">1.</span>Historia y contexto</h2>
+  <p>
+    En 2004-2005 aparecieron los primeros ataques serios contra MD5 y SHA-1. Por precaución, el NIST
+    convocó en 2007 un concurso público —al estilo del que ya había dado AES— para diseñar un hash
+    de reserva con una arquitectura <b>totalmente distinta</b> a SHA-1/SHA-2: así, si algún día se
+    encuentra un fallo estructural en la familia Merkle–Damgård, existiría una alternativa no afectada.
+  </p>
+  <p>
+    De 64 propuestas iniciales, Keccak (de Guido Bertoni, Joan Daemen —también co-autor de AES—,
+    Michaël Peeters y Gilles Van Assche) ganó en 2012 y se estandarizó como SHA-3 en 2015 (FIPS 202).
+    A día de hoy sigue siendo, junto a BLAKE2/3, de las alternativas modernas más analizadas.
+  </p>
+</section>
+
+<section class="section" id="como-funciona">
+  <h2><span class="num">2.</span>Cómo funciona, paso a paso</h2>
+  <p><b>Analogía sencilla:</b> en vez de una trituradora, piensa en una esponja. La <b>empapas</b>
+  con tu mensaje (absorción) y luego la <b>escurres</b> para obtener el hash (exprimido/squeeze).
+  Lo interesante es que puedes escurrir tanta cantidad como quieras — de ahí que SHA-3 tenga
+  variantes de salida extensible (SHAKE) que ningún hash Merkle–Damgård puede ofrecer de forma nativa.</p>
+
+  <h3>2.1 El estado interno</h3>
+  <p>Keccak mantiene un estado interno de 1600 bits, organizado como un array de 5×5 palabras de 64
+  bits. Ese estado se divide conceptualmente en dos zonas:</p>
+  <ul>
+    <li><b>Tasa (rate, r):</b> la parte donde se mezcla directamente el mensaje y de donde se lee la salida.</li>
+    <li><b>Capacidad (c):</b> nunca se toca directamente ni se muestra — aquí vive toda la seguridad. Cuanto mayor la capacidad, más difícil es atacar el hash (y menor la tasa, luego más lento).</li>
+  </ul>
+
+  <h3>2.2 Absorción y exprimido</h3>
+  <ol>
+    <li>El mensaje (ya rellenado) se corta en bloques del tamaño de la tasa.</li>
+    <li>Cada bloque se combina (XOR) con la parte de "tasa" del estado, y se aplica la permutación <b>Keccak-f[1600]</b> a todo el estado (absorción).</li>
+    <li>Cuando ya no queda mensaje, se empieza a leer la salida: se toman los bits de la tasa, y si hace falta más salida, se vuelve a aplicar la permutación entre lectura y lectura (exprimido).</li>
+  </ol>
+  <div id="diagram-sponge"></div>
+</section>
+
+<section class="section" id="matematicas">
+  <h2><span class="num">3.</span>Matemáticas formales: la permutación Keccak-f</h2>
+  <p>Cada ronda de Keccak-f[1600] (hay 24 rondas) aplica cinco transformaciones sobre el estado
+  <code>A</code> (un array de bits <code>A[x,y,z]</code> con <code>x,y ∈ {0..4}</code>, <code>z ∈ {0..63}</code>):</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Paso</th><th>Qué hace</th></tr></thead>
+      <tbody>
+        <tr><td>θ (theta)</td><td>Mezcla cada bit con la paridad de dos columnas del array — difunde cambios entre columnas.</td></tr>
+        <tr><td>ρ (rho)</td><td>Rota los bits de cada uno de los 25 "carriles" (lanes) una cantidad fija y distinta por carril.</td></tr>
+        <tr><td>π (pi)</td><td>Reordena (permuta) la posición de los 25 carriles dentro del array.</td></tr>
+        <tr><td>χ (chi)</td><td>Única parte no lineal: combina cada bit con los otros dos de su fila mediante AND/NOT/XOR.</td></tr>
+        <tr><td>ι (iota)</td><td>Introduce asimetría entre rondas sumando (XOR) una constante distinta en cada una de las 24.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Formalmente, para cada bit del estado:</p>
+  <p>$$ \theta:\quad A'[x,y,z] = A[x,y,z] \oplus \bigoplus_{y'=0}^{4} A[x-1,y',z] \oplus \bigoplus_{y'=0}^{4} A[x+1,y',z-1] $$</p>
+  <p>$$ \chi:\quad A'[x,y,z] = A[x,y,z] \oplus \big((\lnot A[x+1,y,z]) \land A[x+2,y,z]\big) $$</p>
+  <p>(los índices <code>x</code> se toman módulo 5). χ es la única transformación no lineal — y por
+  tanto la que aporta la resistencia frente a ataques algebraicos, de forma parecida a las S-boxes
+  de un cifrado de bloque como AES.</p>
+</section>
+
+<section class="section" id="variantes">
+  <h2><span class="num">4.</span>Variantes</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Variante</th><th class="num">Tasa (r)</th><th class="num">Capacidad (c)</th><th class="num">Salida</th><th>Uso típico</th></tr></thead>
+      <tbody>
+        <tr><td>SHA3-224</td><td class="num">1152</td><td class="num">448</td><td class="num">224 bits (fija)</td><td>Cuando basta con menos margen de seguridad.</td></tr>
+        <tr><td>SHA3-256</td><td class="num">1088</td><td class="num">512</td><td class="num">256 bits (fija)</td><td>La variante de propósito general más usada.</td></tr>
+        <tr><td>SHA3-384</td><td class="num">832</td><td class="num">768</td><td class="num">384 bits (fija)</td><td>Mayor margen de seguridad, más lenta.</td></tr>
+        <tr><td>SHA3-512</td><td class="num">576</td><td class="num">1024</td><td class="num">512 bits (fija)</td><td>Máximo margen de la familia estándar.</td></tr>
+        <tr><td>SHAKE128</td><td class="num">1344</td><td class="num">256</td><td class="num">extensible (XOF)</td><td>Generar cualquier cantidad de bytes pseudoaleatorios deterministas a partir de una semilla.</td></tr>
+        <tr><td>SHAKE256</td><td class="num">1088</td><td class="num">512</td><td class="num">extensible (XOF)</td><td>Igual que SHAKE128 con más margen de seguridad.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><b>SHAKE (Secure Hash Algorithm KECCAK)</b> es la joya distintiva de SHA-3: al poder "exprimir"
+  la esponja indefinidamente, se puede pedir una salida de 16 bytes o de 16 megabytes con la misma
+  función — algo que SHA-2 no puede hacer sin recurrir a construcciones adicionales (como HKDF).</p>
+
+  <h3>Pruébalo: salida extensible en vivo</h3>
+  <p>Cambia el texto y arrastra el control para ver cómo SHAKE256 puede producir tanta salida como pidas (siempre empezando igual, como una impresora que nunca deja de imprimir dígitos deterministas):</p>
+  <div id="shake-demo" class="playground"></div>
+</section>
+
+<section class="section" id="parametros">
+  <h2><span class="num">5.</span>Parámetros y rendimiento</h2>
+  <p>Rendimiento medido con <code>hashlib</code> de Python (mismo banco de pruebas que las demás páginas):</p>
+  <div id="perf-chart"></div>
+  <p class="lede">SHA-3 en software puro suele ser más lento que SHA-2, porque las CPUs modernas
+  llevan más de una década con instrucciones dedicadas para SHA-1/SHA-2 (<b>SHA-NI</b>) que Keccak
+  todavía no tiene tan extendidas.</p>
+</section>
+
+<section class="section" id="ejemplos">
+  <h2><span class="num">6.</span>Ejemplos progresivos</h2>
+  <h3>6.1 Lo más básico</h3>
+  <div id="basic-examples" class="table-wrap"></div>
+
+  <h3>6.2 Efecto avalancha</h3>
+  <div id="avalanche-demo"></div>
+</section>
+
+<section class="section" id="juego">
+  <h2><span class="num">7.</span>Pruébalo / juega</h2>
+  <h3>7.1 Calculadora en vivo</h3>
+  <div id="playground-sha3"></div>
+
+  <h3>7.2 Minijuego: "mina" un bloque</h3>
+  <div id="mining-sha3"></div>
+</section>
+
+<section class="section" id="seguridad">
+  <h2><span class="num">8.</span>¿Se puede romper SHA-3?</h2>
+  <div class="callout good">
+    <span class="label">Sin roturas conocidas</span>
+    <p style="margin:0">
+      Ningún ataque práctico contra la versión completa de 24 rondas de Keccak. El mejor criptoanálisis
+      académico llega a versiones reducidas de unas 6-8 rondas de las 24 — lejísimos de comprometer
+      el algoritmo real.
+    </p>
+  </div>
+  <div class="callout good">
+    <span class="label">Inmune a extensión de longitud, por diseño</span>
+    <p style="margin:0">
+      El ataque que sí funciona contra SHA-1/SHA-2 (sección 10) no funciona aquí. La salida de
+      SHA3-256 son 256 bits, pero el estado interno tiene 1600 — de los cuales 512 son la
+      "capacidad", que <b>nunca</b> se revela ni en la salida ni en ningún paso intermedio visible.
+      Sin esos bits ocultos no se puede volver a ejecutar la permutación Keccak-f para "continuar"
+      el hash. Intentarlo exige adivinar esos bits — tan difícil como romper la resistencia a
+      preimagen del propio algoritmo.
+    </p>
+  </div>
+  <p>Esta es la razón práctica por la que el NIST quiso una arquitectura distinta a Merkle–Damgård:
+  la esponja resuelve de raíz una clase entera de ataques.</p>
+</section>
+
+<section class="section" id="python-programar">
+  <h2><span class="num">9.</span>Programarlo en Python</h2>
+  <div id="py-basic"></div>
+</section>
+
+<section class="section" id="python-romper">
+  <h2><span class="num">10.</span>Romperlo en Python</h2>
+
+  <h3>10.1 Fuerza bruta de preimagen (versión truncada)</h3>
+  <div id="py-preimage"></div>
+
+  <h3>10.2 Paradoja del cumpleaños: colisión truncada</h3>
+  <div id="py-birthday"></div>
+
+  <h3>10.3 Por qué la extensión de longitud NO funciona aquí</h3>
+  <p>Puedes verificarlo tú mismo: contamos cuántos bits del estado interno nunca llegan a publicarse.</p>
+  <div id="py-no-length-extension"></div>
+</section>
+
+</main>
+
+<footer class="site-footer">
+  <p>Proyecto educativo <strong>algoritmos_hash</strong>.</p>
+  <p><a href="https://github.com/melvinfranco99/algoritmos_hash" target="_blank" rel="noopener">Código fuente en GitHub</a></p>
+</footer>
+
+<script src="assets/js/vendor/hash-wasm.min.js" defer></script>
+<script src="assets/js/vendor/sha3.min.js" defer></script>
+<script src="assets/js/hashutils.js" defer></script>
+<script src="assets/js/widgets.js" defer></script>
+<script src="assets/js/pyrunner.js" defer></script>
+<script src="assets/js/vendor/katex/katex.min.js" defer></script>
+<script src="assets/js/vendor/katex/auto-render.min.js" defer></script>
+<script src="assets/js/vendor/highlight/highlight.min.js" defer></script>
+<script src="assets/js/main.js" defer></script>
+<script defer>
+window.addEventListener("DOMContentLoaded", function () {
+  Widgets.renderSpongeDiagram(document.getElementById("diagram-sponge"));
+
+  Widgets.renderBarChart(document.getElementById("perf-chart"), [
+    { label: "SHA3-256", value: 410, color: "var(--sha3)" },
+    { label: "SHA3-512", value: 226, color: "var(--sha3)" },
+    { label: "SHA-256 (ref.)", value: 1599, color: "var(--sha2)" },
+    { label: "BLAKE2b (ref.)", value: 648, color: "var(--blake2)" },
+    { label: "BLAKE3 (ref.)", value: 7176, color: "var(--blake3)" },
+  ], { unit: " MB/s", ariaLabel: "Rendimiento comparado en MB/s" });
+
+  var basicAlgo = HashUtils.ALGORITHMS.find(a => a.id === "sha3");
+  Promise.all(["", "hola", "Hola"].map(t => basicAlgo.fn(t))).then(function (hs) {
+    document.getElementById("basic-examples").innerHTML =
+      "<table><thead><tr><th>Entrada</th><th>SHA3-256</th></tr></thead><tbody>" +
+      ["", "hola", "Hola"].map((t, i) => `<tr><td><code>${t === "" ? "'' (cadena vacía)" : t}</code></td><td style="font-family:var(--font-mono);font-size:.82rem">${hs[i]}</td></tr>`).join("") +
+      "</tbody></table>";
+  });
+
+  Widgets.AvalancheCompare(document.getElementById("avalanche-demo"), {
+    algos: [basicAlgo], base: "Hola Mundo 2026", modified: "Hola Mundo 2027",
+  });
+
+  Widgets.HashPlayground(document.getElementById("playground-sha3"), { algos: [basicAlgo], initial: "Escribe aquí" });
+  Widgets.MiningGame(document.getElementById("mining-sha3"), { algo: "sha3_256", prefix: "bloque-sha3-" });
+
+  // demo SHAKE256 de salida extensible
+  (function () {
+    var wrap = document.getElementById("shake-demo");
+    var input = document.createElement("input");
+    input.type = "text"; input.value = "algoritmos_hash";
+    var label = document.createElement("label");
+    label.innerHTML = "<b>Texto de entrada</b>";
+    var rangeLabel = document.createElement("label");
+    rangeLabel.style.marginTop = ".6rem"; rangeLabel.style.display = "block";
+    var range = document.createElement("input");
+    range.type = "range"; range.min = 128; range.max = 2048; range.step = 8; range.value = 256;
+    range.style.width = "100%";
+    var out = document.createElement("div");
+    out.className = "hash-out"; out.style.marginTop = ".6rem";
+    wrap.append(label, input, rangeLabel, range, out);
+    function update() {
+      var bits = Number(range.value);
+      rangeLabel.innerHTML = "<b>Longitud de salida:</b> " + bits + " bits (" + (bits/8) + " bytes)";
+      HashUtils.shake256(input.value, bits).then(function (h) { out.textContent = h; });
+    }
+    input.addEventListener("input", Widgets.debounce(update, 100));
+    range.addEventListener("input", update);
+    update();
+  })();
+
+  PyRunner.codeBlock(document.getElementById("py-basic"), {
+    title: "sha3_basico.py",
+    code: `
+import hashlib
+
+mensaje = "Hola, algoritmos_hash".encode("utf-8")
+for algo in ("sha3_224", "sha3_256", "sha3_384", "sha3_512"):
+    print(f"{algo}: {hashlib.new(algo, mensaje).hexdigest()}")
+
+# SHAKE: salida extensible (elige tú la longitud, en bytes)
+print("shake_128 (16 bytes):", hashlib.shake_128(mensaje).hexdigest(16))
+print("shake_256 (64 bytes):", hashlib.shake_256(mensaje).hexdigest(64))
+`,
+  });
+
+  PyRunner.codeBlock(document.getElementById("py-preimage"), {
+    title: "preimagen_fuerza_bruta.py",
+    code: `
+import hashlib, random, string, time
+
+BITS = 20
+NIBBLES = BITS // 4
+secreto = "no-lo-sabes"
+objetivo = hashlib.sha3_256(secreto.encode()).hexdigest()[:NIBBLES]
+print(f"Buscando preimagen para los primeros {BITS} bits: {objetivo}")
+
+inicio = time.time()
+intentos = 0
+while True:
+    candidato = "".join(random.choices(string.ascii_letters + string.digits, k=12))
+    h = hashlib.sha3_256(candidato.encode()).hexdigest()[:NIBBLES]
+    intentos += 1
+    if h == objetivo:
+        print(f"¡Encontrado! '{candidato}' -> {h}")
+        print(f"intentos: {intentos}, tiempo: {time.time()-inicio:.2f}s")
+        break
+`,
+  });
+
+  PyRunner.codeBlock(document.getElementById("py-birthday"), {
+    title: "cumpleanos_colision.py",
+    code: `
+import hashlib, random, string
+
+BITS = 24
+NIBBLES = BITS // 4
+vistos = {}
+intentos = 0
+
+while True:
+    candidato = "".join(random.choices(string.ascii_letters, k=10))
+    h = hashlib.sha3_256(candidato.encode()).hexdigest()[:NIBBLES]
+    intentos += 1
+    if h in vistos:
+        print(f"Colision tras {intentos} intentos:")
+        print(" ", vistos[h], "->", h)
+        print(" ", candidato, "->", h)
+        break
+    vistos[h] = candidato
+
+esperado = int(1.25 * (2 ** BITS) ** 0.5)
+print(f"Teoria (cumpleanos): ~{esperado} intentos esperados")
+`,
+  });
+
+  PyRunner.codeBlock(document.getElementById("py-no-length-extension"), {
+    title: "por_que_no_hay_length_extension.py",
+    code: `
+import hashlib
+
+secreto = b"clave-secreta"
+mensaje = b"user=invitado&admin=false"
+
+mac_publico = hashlib.sha3_256(secreto + mensaje).digest()
+bits_publicados = len(mac_publico) * 8
+estado_total = 1600  # bits del estado interno de Keccak-f[1600]
+
+print("bits publicados en el MAC        :", bits_publicados)
+print("bits del estado interno total    :", estado_total)
+print("bits que JAMAS se revelan (capacidad + resto de la tasa):", estado_total - bits_publicados)
+print()
+print("Para 'continuar' el hash como en SHA-1/SHA-2 haria falta reconstruir")
+print(f"esos {estado_total - bits_publicados} bits ocultos: tan dificil como romper la resistencia a preimagen.")
+print("Por eso, a diferencia de SHA-1/SHA-2, aqui NO existe un ataque de extension de longitud.")
+`,
+  });
+});
+</script>
+</body>
+</html>

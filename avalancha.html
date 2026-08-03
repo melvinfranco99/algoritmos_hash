@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Efecto avalancha — algoritmos_hash</title>
+<meta name="description" content="Qué es el efecto avalancha en funciones hash, por qué importa, comparativa en vivo de SHA-1, SHA-2, SHA-3, BLAKE2 y BLAKE3, estudio estadístico y Python.">
+<link rel="stylesheet" href="assets/js/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="assets/js/vendor/highlight/github-dark.min.css">
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="bar">
+    <a href="index.html" class="brand">algoritmos_<span>hash</span></a>
+    <nav class="mainnav">
+      <a href="index.html">Inicio</a>
+      <span class="group-label">Algoritmos</span>
+      <a href="sha1.html">SHA-1</a>
+      <a href="sha2.html">SHA-2</a>
+      <a href="sha3.html">SHA-3</a>
+      <a href="blake2.html">BLAKE2</a>
+      <a href="blake3.html">BLAKE3</a>
+      <span class="group-label">Seguridad</span>
+      <a href="avalancha.html">Avalancha</a>
+      <a href="colisiones.html">Colisiones</a>
+      <a href="preimagen.html">Preimagen</a>
+      <a href="segunda-preimagen.html">2ª Preimagen</a>
+    </nav>
+    <button id="theme-toggle" class="theme-toggle">🌙 Oscuro</button>
+  </div>
+</header>
+
+<div class="hero">
+  <div class="kicker">Estudio de seguridad · 1 de 4</div>
+  <h1>🌊 El efecto avalancha</h1>
+  <p class="lede">La propiedad más visual e intuitiva de un buen hash: cambiar un solo bit de la
+  entrada debe cambiar, en promedio, la <b>mitad</b> de los bits de la salida — de forma
+  impredecible. Sin avalancha, la salida filtraría pistas sobre qué cambió en la entrada.</p>
+</div>
+
+<main>
+
+<div class="toc">
+  <a href="#definicion"><span class="n">1.</span>Definición formal</a>
+  <a href="#por-que-importa"><span class="n">2.</span>¿Por qué importa?</a>
+  <a href="#comparativa"><span class="n">3.</span>Comparativa de los 5 algoritmos</a>
+  <a href="#estadistica"><span class="n">4.</span>Estudio estadístico</a>
+  <a href="#tabla"><span class="n">5.</span>Tabla comparativa</a>
+  <a href="#python"><span class="n">6.</span>Medirlo en Python</a>
+</div>
+
+<section class="section" id="definicion">
+  <h2><span class="num">1.</span>Definición formal</h2>
+  <p>
+    Sea <code>H</code> una función hash de <code>n</code> bits de salida. Dado un mensaje
+    <code>m</code> y una versión con un solo bit distinto <code>m' = m \oplus \delta</code>
+    (donde <code>δ</code> tiene un único bit a 1), el efecto avalancha exige que la
+    <b>distancia de Hamming</b> entre ambas salidas —el número de bits en los que difieren— cumpla:
+  </p>
+  <p>$$ \mathbb{E}\big[\operatorname{HD}(H(m),\, H(m'))\big] \approx \frac{n}{2} $$</p>
+  <p>
+    Esto se conoce formalmente como el <b>criterio de avalancha estricto</b> (SAC, <i>Strict
+    Avalanche Criterion</i>, Webster y Tavares, 1985): cada bit de salida debe cambiar con
+    probabilidad <code>1/2</code> ante el cambio de cualquier bit de entrada, con independencia de
+    cuál sea ese bit. Si la salida fuera aleatoria uniforme e independiente de la entrada, esta
+    propiedad se cumpliría automáticamente — y esa es, precisamente, la sensación que un buen hash
+    debe producir sin serlo en realidad (es determinista).
+  </p>
+</section>
+
+<section class="section" id="por-que-importa">
+  <h2><span class="num">2.</span>¿Por qué importa?</h2>
+  <p>
+    Si cambiar un bit de entrada solo cambiara, por ejemplo, un 5% de los bits de salida, un
+    atacante podría usar esa correlación para descartar candidatos masivamente en un ataque de
+    preimagen o para guiar la búsqueda de colisiones —exactamente el tipo de atajo que explota el
+    <b>criptoanálisis diferencial</b>. Una avalancha débil no rompe el hash por sí sola, pero es
+    casi siempre el primer síntoma de que existe una debilidad estructural explotable.
+  </p>
+</section>
+
+<section class="section" id="comparativa">
+  <h2><span class="num">3.</span>Comparativa en vivo de los 5 algoritmos</h2>
+  <p>Cambia un solo carácter del mensaje y observa la cuadrícula de bits de cada algoritmo: en azul
+  los bits activados, en rojo los que cambiaron respecto al mensaje original.</p>
+  <div id="avalanche-demo"></div>
+</section>
+
+<section class="section" id="estadistica">
+  <h2><span class="num">4.</span>Estudio estadístico</h2>
+  <p>
+    Un solo ejemplo no demuestra nada por sí solo — podría ser casualidad. Pulsa el botón para
+    generar 300 pares aleatorios (mensaje, mensaje con 1 bit distinto), calcular el % de bits que
+    cambia en cada caso con SHA-256, y comparar la distribución resultante con lo que predice la
+    teoría: una <b>binomial</b> con media <code>50%</code> y desviación típica
+    <code>1/(2√n) ≈ 3.1%</code> para <code>n=256</code>.
+  </p>
+  <button id="run-stats" class="btn primary">▶ Ejecutar 300 pruebas</button>
+  <div class="stat-row" id="stats-summary" style="margin-top:1rem"></div>
+  <div id="stats-histogram" style="margin-top:1rem"></div>
+</section>
+
+<section class="section" id="tabla">
+  <h2><span class="num">5.</span>Tabla comparativa</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Algoritmo</th><th>Salida</th><th class="num">% esperado</th><th>¿Cumple SAC?</th></tr></thead>
+      <tbody>
+        <tr><td><span class="algo-badge badge-sha1">SHA-1</span></td><td>160 bits</td><td class="num">~50%</td><td><span class="status good">Sí</span></td></tr>
+        <tr><td><span class="algo-badge badge-sha2">SHA-2</span></td><td>256/512 bits</td><td class="num">~50%</td><td><span class="status good">Sí</span></td></tr>
+        <tr><td><span class="algo-badge badge-sha3">SHA-3</span></td><td>256/512 bits</td><td class="num">~50%</td><td><span class="status good">Sí</span></td></tr>
+        <tr><td><span class="algo-badge badge-blake2">BLAKE2</span></td><td>256/512 bits</td><td class="num">~50%</td><td><span class="status good">Sí</span></td></tr>
+        <tr><td><span class="algo-badge badge-blake3">BLAKE3</span></td><td>extensible</td><td class="num">~50%</td><td><span class="status good">Sí</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="lede">Los cinco algoritmos de esta web cumplen el criterio de avalancha estricto de
+  forma prácticamente perfecta — no es aquí donde se diferencian en seguridad, sino en resistencia
+  a colisiones, preimagen y (segunda) preimagen, que exploramos en las siguientes tres páginas.</p>
+</section>
+
+<section class="section" id="python">
+  <h2><span class="num">6.</span>Medirlo en Python</h2>
+  <div id="py-avalanche"></div>
+</section>
+
+</main>
+
+<footer class="site-footer">
+  <p>Proyecto educativo <strong>algoritmos_hash</strong>.</p>
+  <p><a href="https://github.com/melvinfranco99/algoritmos_hash" target="_blank" rel="noopener">Código fuente en GitHub</a></p>
+</footer>
+
+<script src="assets/js/vendor/hash-wasm.min.js" defer></script>
+<script src="assets/js/vendor/sha3.min.js" defer></script>
+<script src="assets/js/hashutils.js" defer></script>
+<script src="assets/js/widgets.js" defer></script>
+<script src="assets/js/pyrunner.js" defer></script>
+<script src="assets/js/vendor/katex/katex.min.js" defer></script>
+<script src="assets/js/vendor/katex/auto-render.min.js" defer></script>
+<script src="assets/js/vendor/highlight/highlight.min.js" defer></script>
+<script src="assets/js/main.js" defer></script>
+<script defer>
+window.addEventListener("DOMContentLoaded", function () {
+  Widgets.AvalancheCompare(document.getElementById("avalanche-demo"), {
+    base: "Hola Mundo 2026", modified: "Hola Mundo 2027",
+  });
+
+  document.getElementById("run-stats").addEventListener("click", async function () {
+    var btn = this;
+    btn.disabled = true; btn.textContent = "Calculando…";
+    var N = 300;
+    var pcts = [];
+    for (var i = 0; i < N; i++) {
+      var base = Math.random().toString(36) + Math.random().toString(36);
+      var bytes = new TextEncoder().encode(base);
+      var flipped = new Uint8Array(bytes);
+      var pos = Math.floor(Math.random() * flipped.length);
+      flipped[pos] ^= 1;
+      var h1 = await HashUtils.sha256(base);
+      var h2 = await HashUtils.sha256(new TextDecoder().decode(flipped));
+      var d = HashUtils.bitDiff(h1, h2);
+      pcts.push(100 * d.diff / d.total);
+    }
+    var mean = pcts.reduce((a, b) => a + b, 0) / N;
+    var variance = pcts.reduce((a, b) => a + (b - mean) * (b - mean), 0) / N;
+    var std = Math.sqrt(variance);
+
+    document.getElementById("stats-summary").innerHTML = `
+      <div class="stat-tile"><div class="stat-value">${mean.toFixed(2)}%</div><div class="stat-label">Media medida</div></div>
+      <div class="stat-tile"><div class="stat-value">${std.toFixed(2)}%</div><div class="stat-label">Desviación típica medida</div></div>
+      <div class="stat-tile"><div class="stat-value">50.00%</div><div class="stat-label">Media teórica</div></div>
+      <div class="stat-tile"><div class="stat-value">3.13%</div><div class="stat-label">Desv. típica teórica (1/2√256)</div></div>
+    `;
+
+    // histograma en bins de 2 puntos porcentuales
+    var bins = {};
+    pcts.forEach(function (p) {
+      var b = Math.round(p / 2) * 2;
+      bins[b] = (bins[b] || 0) + 1;
+    });
+    var keys = Object.keys(bins).map(Number).sort((a, b) => a - b);
+    var data = keys.map(function (k) { return { label: k + "%", value: bins[k], color: "var(--seq-450)" }; });
+    Widgets.renderBarChart(document.getElementById("stats-histogram"), data, { unit: " casos", ariaLabel: "Histograma de porcentaje de bits cambiados" });
+
+    btn.disabled = false; btn.textContent = "▶ Ejecutar 300 pruebas de nuevo";
+  });
+
+  PyRunner.codeBlock(document.getElementById("py-avalanche"), {
+    title: "avalancha_estadistica.py",
+    code: `
+import hashlib, random, statistics
+
+def bit_diff_pct(h1: bytes, h2: bytes) -> float:
+    diff_bits = 0
+    for a, b in zip(h1, h2):
+        diff_bits += bin(a ^ b).count("1")
+    return 100 * diff_bits / (len(h1) * 8)
+
+algoritmos = {
+    "SHA-1": lambda d: hashlib.sha1(d).digest(),
+    "SHA-256": lambda d: hashlib.sha256(d).digest(),
+    "SHA3-256": lambda d: hashlib.sha3_256(d).digest(),
+    "BLAKE2b": lambda d: hashlib.blake2b(d).digest(),
+}
+
+N = 500
+for nombre, fn in algoritmos.items():
+    pcts = []
+    for _ in range(N):
+        data = bytearray(random.randbytes(16))
+        h1 = fn(bytes(data))
+        pos = random.randrange(len(data))
+        data[pos] ^= 1  # cambia exactamente un bit
+        h2 = fn(bytes(data))
+        pcts.append(bit_diff_pct(h1, h2))
+    media = statistics.mean(pcts)
+    desv = statistics.stdev(pcts)
+    print(f"{nombre:10s}: media={media:5.2f}%  desv.tipica={desv:4.2f}%  (ideal: 50.00% / ~{100/(2*(len(fn(b'x'))*8)**0.5):.2f}%)")
+`,
+  });
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BLAKE2 explicado paso a paso — algoritmos_hash</title>
+<meta name="description" content="BLAKE2 explicado desde cero: historia, la función G heredada de ChaCha, hash con clave integrada, por qué resiste la extensión de longitud, y cómo programarlo y atacarlo en Python.">
+<link rel="stylesheet" href="assets/js/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="assets/js/vendor/highlight/github-dark.min.css">
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="bar">
+    <a href="index.html" class="brand">algoritmos_<span>hash</span></a>
+    <nav class="mainnav">
+      <a href="index.html">Inicio</a>
+      <span class="group-label">Algoritmos</span>
+      <a href="sha1.html">SHA-1</a>
+      <a href="sha2.html">SHA-2</a>
+      <a href="sha3.html">SHA-3</a>
+      <a href="blake2.html">BLAKE2</a>
+      <a href="blake3.html">BLAKE3</a>
+      <span class="group-label">Seguridad</span>
+      <a href="avalancha.html">Avalancha</a>
+      <a href="colisiones.html">Colisiones</a>
+      <a href="preimagen.html">Preimagen</a>
+      <a href="segunda-preimagen.html">2ª Preimagen</a>
+    </nav>
+    <button id="theme-toggle" class="theme-toggle">🌙 Oscuro</button>
+  </div>
+</header>
+
+<div class="hero">
+  <span class="algo-badge badge-blake2">BLAKE2</span>
+  <span class="status good" style="margin-left:.5rem">Seguro — más rápido que MD5 y más seguro que SHA-3</span>
+  <h1>BLAKE2: velocidad de MD5, seguridad de un finalista de SHA-3</h1>
+  <p class="lede">BLAKE2 nació del propio BLAKE, uno de los finalistas del concurso que ganó Keccak/SHA-3. Su objetivo: ser tan rápido como MD5/SHA-1 en software, sin ceder ni un ápice de seguridad — e incluir de fábrica funciones que SHA-2 necesita construir aparte, como el hash con clave.</p>
+</div>
+
+<main>
+
+<div class="toc">
+  <a href="#historia"><span class="n">1.</span>Historia</a>
+  <a href="#como-funciona"><span class="n">2.</span>Cómo funciona</a>
+  <a href="#matematicas"><span class="n">3.</span>Matemáticas</a>
+  <a href="#variantes"><span class="n">4.</span>Variantes</a>
+  <a href="#parametros"><span class="n">5.</span>Parámetros y rendimiento</a>
+  <a href="#ejemplos"><span class="n">6.</span>Ejemplos progresivos</a>
+  <a href="#juego"><span class="n">7.</span>Pruébalo / juega</a>
+  <a href="#seguridad"><span class="n">8.</span>¿Se puede romper?</a>
+  <a href="#python-programar"><span class="n">9.</span>Programarlo en Python</a>
+  <a href="#python-romper"><span class="n">10.</span>Romperlo en Python</a>
+</div>
+
+<section class="section" id="historia">
+  <h2><span class="num">1.</span>Historia y contexto</h2>
+  <p>
+    BLAKE (2008) fue uno de los 5 finalistas del concurso SHA-3 del NIST, diseñado por Jean-Philippe
+    Aumasson junto a Luca Henzen, Willi Meier y Raphael C.-W. Phan. Perdió frente a Keccak —el NIST
+    quería una arquitectura distinta a Merkle–Damgård como red de seguridad—, pero su núcleo (la
+    función <code>G</code>, heredada del cifrado de flujo <b>ChaCha</b> de Daniel J. Bernstein) ya
+    era excepcionalmente rápido y bien analizado.
+  </p>
+  <p>
+    En 2012, Aumasson, Samuel Neves, Zooko Wilcox-O'Hearn (fundador más tarde de Zcash) y Christian
+    Winnerlein simplificaron y aceleraron BLAKE para crear <b>BLAKE2</b>. Hoy es el núcleo de
+    <b>Argon2</b> (el estándar de hash de contraseñas ganador del Password Hashing Competition),
+    de <b>WireGuard</b>, y de la librería <b>libsodium</b>.
+  </p>
+</section>
+
+<section class="section" id="como-funciona">
+  <h2><span class="num">2.</span>Cómo funciona, paso a paso</h2>
+  <p><b>Analogía sencilla:</b> mismo concepto de trituradora en cadena que SHA-2, pero con un motor
+  interno rediseñado para aprovechar mejor un procesador moderno: menos vueltas, pero cada vuelta
+  mezcla más eficientemente (la misma función <code>G</code> que usa ChaCha para cifrar, aplicada
+  ahora para triturar en vez de cifrar).</p>
+
+  <p>La construcción general sigue siendo una cadena de bloques (parecida a Merkle–Damgård, en
+  realidad una variante reforzada llamada <b>HAIFA</b>), pero cada llamada a la función de
+  compresión recibe además un <b>contador</b> de bytes procesados y una <b>bandera de
+  finalización</b> que solo se activa en el último bloque — el ingrediente clave que la hace inmune
+  a la extensión de longitud (ver sección 8).</p>
+  <div id="diagram-md"></div>
+
+  <h3>2.1 La función G (el corazón, heredado de ChaCha)</h3>
+  <p>El estado se organiza como una matriz 4×4 de palabras. En cada ronda, <code>G</code> se aplica
+  primero a las 4 columnas y después a las 4 diagonales de esa matriz — el mismo patrón "columna,
+  luego diagonal" que usa ChaCha para cifrar.</p>
+</section>
+
+<section class="section" id="matematicas">
+  <h2><span class="num">3.</span>Matemáticas formales: la función G</h2>
+  <p>Con 4 palabras del estado <code>a,b,c,d</code> y dos palabras del mensaje <code>x,y</code>:</p>
+  <p>$$ a \leftarrow a + b + x \qquad d \leftarrow \operatorname{rotr}^{R_1}(d \oplus a) $$</p>
+  <p>$$ c \leftarrow c + d \qquad\quad b \leftarrow \operatorname{rotr}^{R_2}(b \oplus c) $$</p>
+  <p>$$ a \leftarrow a + b + y \qquad d \leftarrow \operatorname{rotr}^{R_3}(d \oplus a) $$</p>
+  <p>$$ c \leftarrow c + d \qquad\quad b \leftarrow \operatorname{rotr}^{R_4}(b \oplus c) $$</p>
+  <p>(todas las sumas módulo <code>2^w</code>, con <code>w=64</code> en BLAKE2b y <code>w=32</code> en
+  BLAKE2s). Las constantes de rotación son <code>(R₁,R₂,R₃,R₄) = (32,24,16,63)</code> para BLAKE2b y
+  <code>(16,12,8,7)</code> para BLAKE2s.</p>
+  <p>La función de compresión completa, para el bloque <code>i</code>, es:</p>
+  <p>$$ h_i = \operatorname{compress}(h_{i-1},\, m_i,\, t_i,\, f_i) $$</p>
+  <p>donde <code>t_i</code> es el número total de bytes procesados hasta ese bloque y
+  <code>f_i</code> es la bandera de finalización: <code>0</code> en todos los bloques salvo el
+  último, donde vale "todo unos" (<code>0xFF..FF</code>). Esa bandera se mezcla dentro de la propia
+  ronda de <code>G</code>, cambiando el resultado de forma que el último bloque nunca se comporta
+  como uno intermedio.</p>
+</section>
+
+<section class="section" id="variantes">
+  <h2><span class="num">4.</span>Variantes</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Variante</th><th class="num">Palabra</th><th class="num">Salida máx.</th><th class="num">Rondas</th><th>Pensado para</th></tr></thead>
+      <tbody>
+        <tr><td>BLAKE2b</td><td class="num">64 bits</td><td class="num">512 bits</td><td class="num">12</td><td>CPUs de 64 bits (servidores, portátiles, móviles modernos).</td></tr>
+        <tr><td>BLAKE2s</td><td class="num">32 bits</td><td class="num">256 bits</td><td class="num">10</td><td>Plataformas de 8-32 bits (microcontroladores).</td></tr>
+        <tr><td>BLAKE2X</td><td class="num">—</td><td class="num">extensible (XOF)</td><td class="num">—</td><td>Generar cualquier cantidad de salida, igual que SHAKE.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Además de la salida, BLAKE2 admite de fábrica —sin cambiar el algoritmo— varios parámetros
+  opcionales que otros hashes necesitan simular con trucos externos:</p>
+  <div class="grid-2">
+    <div class="card">
+      <h3 style="margin-top:0">🔑 Clave integrada (keyed hash)</h3>
+      <p style="margin-bottom:0">BLAKE2 puede tomar una clave de hasta 64 bytes (BLAKE2b) y actuar directamente como un código de autenticación de mensajes — sin necesitar HMAC.</p>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">🧂 Sal y personalización</h3>
+      <p style="margin-bottom:0">Parámetros opcionales para separar dominios de uso (por ejemplo, que el mismo mensaje dé hashes distintos en dos aplicaciones distintas).</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="parametros">
+  <h2><span class="num">5.</span>Parámetros y rendimiento</h2>
+  <div id="perf-chart"></div>
+</section>
+
+<section class="section" id="ejemplos">
+  <h2><span class="num">6.</span>Ejemplos progresivos</h2>
+  <h3>6.1 Lo más básico</h3>
+  <div id="basic-examples" class="table-wrap"></div>
+
+  <h3>6.2 Efecto avalancha</h3>
+  <div id="avalanche-demo"></div>
+
+  <h3>6.3 Hash con clave en vivo (MAC integrado)</h3>
+  <p>Cambia la clave y observa cómo el mismo mensaje produce un hash completamente distinto — esto es un MAC real, sin necesitar HMAC:</p>
+  <div id="keyed-demo" class="playground"></div>
+</section>
+
+<section class="section" id="juego">
+  <h2><span class="num">7.</span>Pruébalo / juega</h2>
+  <h3>7.1 Calculadora en vivo</h3>
+  <div id="playground-blake2"></div>
+
+  <h3>7.2 Minijuego: "mina" un bloque</h3>
+  <div id="mining-blake2"></div>
+</section>
+
+<section class="section" id="seguridad">
+  <h2><span class="num">8.</span>¿Se puede romper BLAKE2?</h2>
+  <div class="callout good">
+    <span class="label">Sin roturas conocidas</span>
+    <p style="margin:0">
+      El mejor criptoanálisis público llega a versiones reducidas de unas 5-6 de las 12 rondas de
+      BLAKE2b — ni de lejos suficiente para amenazar la versión real. Heredó el escrutinio de BLAKE,
+      que ya había sido finalista público del concurso SHA-3.
+    </p>
+  </div>
+  <div class="callout good">
+    <span class="label">Inmune a extensión de longitud, por diseño</span>
+    <p style="margin:0">
+      Como se explicó en la sección 3, cada bloque incluye un contador de longitud y una <b>bandera
+      de finalización</b> que solo se activa en el último bloque. El hash público ya "vio" esa
+      bandera activada — un atacante que intente reutilizarlo como si fuera un estado intermedio
+      (bandera desactivada) para seguir triturando datos obtendría un resultado distinto al que se
+      obtendría hasheando honestamente el mensaje extendido completo. No se conoce ninguna
+      construcción publicada de extensión de longitud contra BLAKE2 (a diferencia de SHA-1/SHA-2).
+    </p>
+  </div>
+  <p>
+    Por esto BLAKE2 se puede usar de forma segura como <code>BLAKE2(clave || mensaje)</code> sin
+    envolverlo en HMAC —algo que jamás deberías hacer con SHA-1 o SHA-2 a secas—, y de hecho su modo
+    de clave integrada está pensado exactamente para ese uso.
+  </p>
+</section>
+
+<section class="section" id="python-programar">
+  <h2><span class="num">9.</span>Programarlo en Python</h2>
+  <div id="py-basic"></div>
+</section>
+
+<section class="section" id="python-romper">
+  <h2><span class="num">10.</span>Romperlo en Python</h2>
+
+  <h3>10.1 Fuerza bruta de preimagen (versión truncada)</h3>
+  <div id="py-preimage"></div>
+
+  <h3>10.2 Paradoja del cumpleaños: colisión truncada</h3>
+  <div id="py-birthday"></div>
+
+  <h3>10.3 Por qué el ataque de extensión de longitud no aplica aquí</h3>
+  <p>A diferencia de SHA-1/SHA-2, aquí no hay un script de "ataque exitoso" que mostrar — porque no
+  existe ninguno publicado. Lo que sí podemos comprobar es la propia mitigación en acción: usar
+  BLAKE2 con clave en vez de intentar (mal) construir un MAC nosotros mismos:</p>
+  <div id="py-keyed"></div>
+</section>
+
+</main>
+
+<footer class="site-footer">
+  <p>Proyecto educativo <strong>algoritmos_hash</strong>.</p>
+  <p><a href="https://github.com/melvinfranco99/algoritmos_hash" target="_blank" rel="noopener">Código fuente en GitHub</a></p>
+</footer>
+
+<script src="assets/js/vendor/hash-wasm.min.js" defer></script>
+<script src="assets/js/vendor/sha3.min.js" defer></script>
+<script src="assets/js/hashutils.js" defer></script>
+<script src="assets/js/widgets.js" defer></script>
+<script src="assets/js/pyrunner.js" defer></script>
+<script src="assets/js/vendor/katex/katex.min.js" defer></script>
+<script src="assets/js/vendor/katex/auto-render.min.js" defer></script>
+<script src="assets/js/vendor/highlight/highlight.min.js" defer></script>
+<script src="assets/js/main.js" defer></script>
+<script defer>
+window.addEventListener("DOMContentLoaded", function () {
+  Widgets.renderMerkleDamgard(document.getElementById("diagram-md"), { blocks: 3 });
+
+  Widgets.renderBarChart(document.getElementById("perf-chart"), [
+    { label: "BLAKE2b", value: 648, color: "var(--blake2)" },
+    { label: "BLAKE2s", value: 398, color: "var(--blake2)" },
+    { label: "SHA-256 (ref.)", value: 1599, color: "var(--sha2)" },
+    { label: "SHA3-256 (ref.)", value: 410, color: "var(--sha3)" },
+    { label: "BLAKE3 (ref.)", value: 7176, color: "var(--blake3)" },
+  ], { unit: " MB/s", ariaLabel: "Rendimiento comparado en MB/s" });
+
+  var basicAlgo = HashUtils.ALGORITHMS.find(a => a.id === "blake2");
+  Promise.all(["", "hola", "Hola"].map(t => basicAlgo.fn(t))).then(function (hs) {
+    document.getElementById("basic-examples").innerHTML =
+      "<table><thead><tr><th>Entrada</th><th>BLAKE2b-256</th></tr></thead><tbody>" +
+      ["", "hola", "Hola"].map((t, i) => `<tr><td><code>${t === "" ? "'' (cadena vacía)" : t}</code></td><td style="font-family:var(--font-mono);font-size:.82rem">${hs[i]}</td></tr>`).join("") +
+      "</tbody></table>";
+  });
+
+  Widgets.AvalancheCompare(document.getElementById("avalanche-demo"), {
+    algos: [basicAlgo], base: "Hola Mundo 2026", modified: "Hola Mundo 2027",
+  });
+
+  Widgets.HashPlayground(document.getElementById("playground-blake2"), { algos: [basicAlgo], initial: "Escribe aquí" });
+  Widgets.MiningGame(document.getElementById("mining-blake2"), { algo: "blake2b", prefix: "bloque-blake2-" });
+
+  // demo de hash con clave (MAC integrado)
+  (function () {
+    var wrap = document.getElementById("keyed-demo");
+    var msgLabel = document.createElement("label"); msgLabel.innerHTML = "<b>Mensaje</b>";
+    var msgInput = document.createElement("input"); msgInput.type = "text"; msgInput.value = "transferencia:100€ a Ana";
+    var keyLabel = document.createElement("label"); keyLabel.innerHTML = "<b>Clave</b>"; keyLabel.style.marginTop = ".6rem"; keyLabel.style.display = "block";
+    var keyInput = document.createElement("input"); keyInput.type = "text"; keyInput.value = "clave-secreta-1";
+    var out = document.createElement("div"); out.className = "hash-out"; out.style.marginTop = ".6rem";
+    wrap.append(msgLabel, msgInput, keyLabel, keyInput, out);
+    function update() {
+      HashUtils.blake2b(msgInput.value, 256, keyInput.value || undefined).then(function (h) {
+        out.textContent = "BLAKE2b(clave, mensaje) = " + h;
+      });
+    }
+    msgInput.addEventListener("input", Widgets.debounce(update, 100));
+    keyInput.addEventListener("input", Widgets.debounce(update, 100));
+    update();
+  })();
+
+  PyRunner.codeBlock(document.getElementById("py-basic"), {
+    title: "blake2_basico.py",
+    code: `
+import hashlib
+
+mensaje = "Hola, algoritmos_hash".encode("utf-8")
+print("BLAKE2b:", hashlib.blake2b(mensaje).hexdigest())
+print("BLAKE2s:", hashlib.blake2s(mensaje).hexdigest())
+
+# tamaño de salida configurable (sin necesitar una variante distinta)
+print("BLAKE2b-160:", hashlib.blake2b(mensaje, digest_size=20).hexdigest())
+
+# hash con clave integrada: esto ES un MAC seguro, sin envolver en HMAC
+clave = b"clave-secreta"
+print("BLAKE2b con clave:", hashlib.blake2b(mensaje, key=clave).hexdigest())
+
+# sal y personalización (separación de dominios)
+print("con personalización:", hashlib.blake2b(mensaje, person=b"mi-app-v1").hexdigest())
+`,
+  });
+
+  PyRunner.codeBlock(document.getElementById("py-preimage"), {
+    title: "preimagen_fuerza_bruta.py",
+    code: `
+import hashlib, random, string, time
+
+BITS = 20
+NIBBLES = BITS // 4
+secreto = "no-lo-sabes"
+objetivo = hashlib.blake2b(secreto.encode()).hexdigest()[:NIBBLES]
+print(f"Buscando preimagen para los primeros {BITS} bits: {objetivo}")
+
+inicio = time.time()
+intentos = 0
+while True:
+    candidato = "".join(random.choices(string.ascii_letters + string.digits, k=12))
+    h = hashlib.blake2b(candidato.encode()).hexdigest()[:NIBBLES]
+    intentos += 1
+    if h == objetivo:
+        print(f"¡Encontrado! '{candidato}' -> {h}")
+        print(f"intentos: {intentos}, tiempo: {time.time()-inicio:.2f}s")
+        break
+`,
+  });
+
+  PyRunner.codeBlock(document.getElementById("py-birthday"), {
+    title: "cumpleanos_colision.py",
+    code: `
+import hashlib, random, string
+
+BITS = 24
+NIBBLES = BITS // 4
+vistos = {}
+intentos = 0
+
+while True:
+    candidato = "".join(random.choices(string.ascii_letters, k=10))
+    h = hashlib.blake2b(candidato.encode()).hexdigest()[:NIBBLES]
+    intentos += 1
+    if h in vistos:
+        print(f"Colision tras {intentos} intentos:")
+        print(" ", vistos[h], "->", h)
+        print(" ", candidato, "->", h)
+        break
+    vistos[h] = candidato
+
+esperado = int(1.25 * (2 ** BITS) ** 0.5)
+print(f"Teoria (cumpleanos): ~{esperado} intentos esperados")
+`,
+  });
+
+  PyRunner.codeBlock(document.getElementById("py-keyed"), {
+    title: "mac_con_blake2.py",
+    code: `
+import hashlib
+
+def mac_inseguro(clave, mensaje):
+    # NO HACER ESTO con SHA-1/SHA-2 a secas (ver el ataque de extension
+    # de longitud en sus paginas) -- pero con BLAKE2 es seguro porque
+    # el modo "keyed hash" es una primitiva soportada y analizada, no
+    # una concatenacion ingenua.
+    return hashlib.blake2b(mensaje, key=clave).hexdigest()
+
+clave = b"clave-secreta-de-16-bytes"
+mensaje = b"user=invitado&admin=false"
+mac = mac_inseguro(clave, mensaje)
+print("MAC:", mac)
+
+# un atacante que intente añadir "&admin=true" SIN conocer la clave
+# no tiene ninguna forma de calcular el nuevo MAC: no existe ningun
+# "estado intermedio" reutilizable como en SHA-1/SHA-2.
+extra = mensaje + b"&admin=true"
+print("MAC del mensaje extendido (solo calculable SI conoces la clave):")
+print(mac_inseguro(clave, extra))
+`,
+  });
+});
+</script>
+</body>
+</html>

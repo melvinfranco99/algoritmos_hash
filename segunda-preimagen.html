@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resistencia a segunda preimagen — algoritmos_hash</title>
+<meta name="description" content="Qué es la segunda preimagen, el ataque de mensaje largo de Kelsey-Schneier contra Merkle-Damgård, por qué SHA-3/BLAKE2/BLAKE3 son más resistentes, y Python.">
+<link rel="stylesheet" href="assets/js/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="assets/js/vendor/highlight/github-dark.min.css">
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="bar">
+    <a href="index.html" class="brand">algoritmos_<span>hash</span></a>
+    <nav class="mainnav">
+      <a href="index.html">Inicio</a>
+      <span class="group-label">Algoritmos</span>
+      <a href="sha1.html">SHA-1</a>
+      <a href="sha2.html">SHA-2</a>
+      <a href="sha3.html">SHA-3</a>
+      <a href="blake2.html">BLAKE2</a>
+      <a href="blake3.html">BLAKE3</a>
+      <span class="group-label">Seguridad</span>
+      <a href="avalancha.html">Avalancha</a>
+      <a href="colisiones.html">Colisiones</a>
+      <a href="preimagen.html">Preimagen</a>
+      <a href="segunda-preimagen.html">2ª Preimagen</a>
+    </nav>
+    <button id="theme-toggle" class="theme-toggle">🌙 Oscuro</button>
+  </div>
+</header>
+
+<div class="hero">
+  <div class="kicker">Estudio de seguridad · 4 de 4</div>
+  <h1>🪞 Resistencia a segunda preimagen</h1>
+  <p class="lede">Dado un mensaje concreto <code>m₁</code> que ya conoces, encontrar un
+  <code>m₂</code> distinto con el mismo hash. Se parece a la preimagen —cuesta <code>2^n</code> en
+  el caso genérico— pero para mensajes muy largos existe un atajo real, descubierto en 2005, que
+  reduce ese coste.</p>
+</div>
+
+<main>
+
+<div class="toc">
+  <a href="#definicion"><span class="n">1.</span>Definición formal</a>
+  <a href="#kelsey-schneier"><span class="n">2.</span>El ataque de mensaje largo</a>
+  <a href="#tabla-coste"><span class="n">3.</span>Cuánto se ahorra en la práctica</a>
+  <a href="#quien-es-vulnerable"><span class="n">4.</span>¿Quién es vulnerable?</a>
+  <a href="#python"><span class="n">5.</span>Python</a>
+</div>
+
+<section class="section" id="definicion">
+  <h2><span class="num">1.</span>Definición formal</h2>
+  <p>Dado un mensaje fijo <code>m₁</code> (conocido, no un hash sin más), la resistencia a segunda
+  preimagen exige que sea inviable encontrar cualquier <code>m₂ ≠ m₁</code> tal que:</p>
+  <p>$$ H(m_2) = H(m_1) $$</p>
+  <p>La diferencia con la preimagen "simple" es sutil pero importante: aquí el atacante ya conoce un
+  mensaje completo que produce el hash objetivo, lo que —en construcciones Merkle–Damgård— le da
+  información extra que no tenía en el caso de preimagen genérica: conoce <b>todos los estados
+  intermedios</b> por los que pasó el hash mientras procesaba <code>m₁</code>, bloque a bloque.</p>
+</section>
+
+<section class="section" id="kelsey-schneier">
+  <h2><span class="num">2.</span>El ataque de mensaje largo (Kelsey–Schneier, 2005)</h2>
+  <p>
+    John Kelsey y Bruce Schneier demostraron que, si <code>m₁</code> es muy largo (<code>2^k</code>
+    bloques), se puede aprovechar esa cadena de estados intermedios para encontrar una segunda
+    preimagen con mucho menos de <code>2^n</code> trabajo. La idea, en dos fases:
+  </p>
+  <ol>
+    <li><b>Construir un "mensaje expandible":</b> una colección de fragmentos de distinta longitud
+    que todos llevan del mismo estado inicial a un mismo estado intermedio común (una
+    "multicolisión" con longitudes ajustables).</li>
+    <li><b>Buscar un punto de enlace:</b> generar bloques al azar desde ese estado común hasta que
+    uno de ellos coincida por casualidad con <b>alguno</b> de los estados intermedios reales por los
+    que pasó <code>m₁</code> — con <code>2^k</code> estados intermedios donde "aterrizar", esta
+    búsqueda también se beneficia de un efecto tipo cumpleaños.</li>
+  </ol>
+  <p>Una vez enlazado, el atacante construye <code>m₂</code> = (fragmento expandible de la longitud
+  adecuada) + (el resto de los bloques de <code>m₁</code> a partir del punto de enlace). Como la
+  función de compresión es determinista, a partir de ahí ambos mensajes procesan exactamente los
+  mismos bloques finales y llegan al mismo hash.</p>
+  <div id="diagram-link"></div>
+  <p>El coste aproximado de todo el proceso, para un mensaje de <code>2^k</code> bloques y un hash
+  de <code>n</code> bits, es del orden de:</p>
+  <p>$$ \text{coste} \approx k \cdot 2^{\,n/2+1} + 2^{\,n-k+1} $$</p>
+  <p>Nótese que sigue siendo un número astronómico para valores razonables de <code>n</code> — este
+  no es un ataque "práctico" como SHAttered, sino una demostración de que la resistencia a segunda
+  preimagen de Merkle–Damgård es <b>menor de lo que 2^n sugiere</b>, y que la brecha crece cuanto
+  más largo es el mensaje.</p>
+</section>
+
+<section class="section" id="tabla-coste">
+  <h2><span class="num">3.</span>Cuánto se ahorra en la práctica</h2>
+  <p>Comparación entre el coste ingenuo (<code>2^n</code>) y el coste real de Kelsey–Schneier para
+  distintas longitudes de mensaje, con <code>n = 256</code> bits (SHA-256):</p>
+  <div id="tabla-ks" class="table-wrap"></div>
+</section>
+
+<section class="section" id="quien-es-vulnerable">
+  <h2><span class="num">4.</span>¿Quién es vulnerable a esto?</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Algoritmo</th><th>¿Afectado por Kelsey–Schneier?</th><th>Por qué</th></tr></thead>
+      <tbody>
+        <tr><td><span class="algo-badge badge-sha1">SHA-1</span></td><td><span class="status warning">Sí, en teoría</span></td><td>Merkle–Damgård puro: los estados intermedios son un objetivo válido para "aterrizar".</td></tr>
+        <tr><td><span class="algo-badge badge-sha2">SHA-2</span></td><td><span class="status warning">Sí, en teoría</span></td><td>Misma construcción Merkle–Damgård que SHA-1.</td></tr>
+        <tr><td><span class="algo-badge badge-sha3">SHA-3</span></td><td><span class="status good">No aplica</span></td><td>La esponja no expone un "estado intermedio" utilizable de la misma forma (la capacidad nunca se revela).</td></tr>
+        <tr><td><span class="algo-badge badge-blake2">BLAKE2</span></td><td><span class="status good">Mitigado</span></td><td>El contador de longitud y la bandera de finalización por bloque (HAIFA) rompen la construcción del "mensaje expandible" clásico.</td></tr>
+        <tr><td><span class="algo-badge badge-blake3">BLAKE3</span></td><td><span class="status good">No aplica</span></td><td>Es un árbol, no una cadena: no existe una secuencia lineal de estados intermedios que atacar de esta forma.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="lede">Este es otro ejemplo —como la extensión de longitud— de un problema estructural de
+  Merkle–Damgård que los diseños posteriores (esponja de SHA-3, contador+bandera de BLAKE2, árbol de
+  BLAKE3) corrigieron de raíz en vez de parchear.</p>
+</section>
+
+<section class="section" id="python">
+  <h2><span class="num">5.</span>Python</h2>
+  <p>Aunque el ataque de Kelsey-Schneier completo es demasiado complejo para un script corto, sí
+  podemos programar y ejecutar el caso genérico de segunda preimagen (fuerza bruta contra un
+  mensaje <code>m₁</code> conocido y fijo) sobre una versión truncada:</p>
+  <div id="py-second-preimage"></div>
+</section>
+
+</main>
+
+<footer class="site-footer">
+  <p>Proyecto educativo <strong>algoritmos_hash</strong>.</p>
+  <p><a href="https://github.com/melvinfranco99/algoritmos_hash" target="_blank" rel="noopener">Código fuente en GitHub</a></p>
+</footer>
+
+<script src="assets/js/vendor/hash-wasm.min.js" defer></script>
+<script src="assets/js/vendor/sha3.min.js" defer></script>
+<script src="assets/js/hashutils.js" defer></script>
+<script src="assets/js/widgets.js" defer></script>
+<script src="assets/js/pyrunner.js" defer></script>
+<script src="assets/js/vendor/katex/katex.min.js" defer></script>
+<script src="assets/js/vendor/katex/auto-render.min.js" defer></script>
+<script src="assets/js/vendor/highlight/highlight.min.js" defer></script>
+<script src="assets/js/main.js" defer></script>
+<script defer>
+window.addEventListener("DOMContentLoaded", function () {
+  // diagrama de "punto de enlace": dos cadenas que confluyen en un estado comun
+  (function () {
+    var NS = "http://www.w3.org/2000/svg";
+    function svgEl(tag, attrs) {
+      var e = document.createElementNS(NS, tag);
+      for (var k in attrs) e.setAttribute(k, attrs[k]);
+      return e;
+    }
+    var svg = svgEl("svg", { viewBox: "0 0 640 200", class: "diagram", role: "img", "aria-label": "Diagrama del punto de enlace del ataque de mensaje largo" });
+    var defs = svgEl("defs", {});
+    var marker = svgEl("marker", { id: "arrowhead2", markerWidth: 8, markerHeight: 8, refX: 6, refY: 3, orient: "auto" });
+    marker.appendChild(svgEl("path", { d: "M0,0 L6,3 L0,6 Z", class: "arrowhead-fill" }));
+    defs.appendChild(marker); svg.appendChild(defs);
+
+    function box(x, y, w, h, cls, label) {
+      svg.appendChild(svgEl("rect", { x: x, y: y, width: w, height: h, rx: 6, class: cls }));
+      var t = svgEl("text", { x: x + w / 2, y: y + h / 2 + 4, "text-anchor": "middle", "font-size": 11.5 });
+      t.textContent = label;
+      svg.appendChild(t);
+    }
+    function arrow(x1, y1, x2, y2) {
+      svg.appendChild(svgEl("line", { x1: x1, y1: y1, x2: x2, y2: y2, stroke: "var(--text-muted)", "stroke-width": 1.6, "marker-end": "url(#arrowhead2)" }));
+    }
+
+    box(10, 20, 110, 34, "box", "m₁: bloque 1");
+    box(160, 20, 110, 34, "box", "m₁: bloque 2");
+    arrow(120, 37, 158, 37);
+    arrow(270, 37, 330, 100);
+
+    box(10, 130, 110, 34, "accent-box", "m₂: fragmento");
+    arrow(120, 147, 330, 105);
+
+    box(330, 85, 110, 34, "box", "estado común");
+    arrow(440, 102, 490, 102);
+
+    box(500, 20, 120, 34, "box", "...resto de m₁");
+    arrow(560, 54, 560, 83);
+    box(500, 130, 120, 34, "box", "mismo hash final");
+    arrow(560, 55, 560, 128);
+
+    document.getElementById("diagram-link").appendChild(svg);
+  })();
+
+  var n = 256;
+  var ksRows = "";
+  [10, 20, 30, 40, 50].forEach(function (k) {
+    var naive = Math.pow(2, n);
+    var ks = k * Math.pow(2, n / 2 + 1) + Math.pow(2, n - k + 1);
+    var ahorro = naive / ks;
+    ksRows += "<tr><td class='num'>2^" + k + "</td><td class='num'>2^" + n + "</td><td class='num'>≈2^" + (Math.log2(ks)).toFixed(1) + "</td><td class='num'>" + ahorro.toExponential(2) + "× más barato</td></tr>";
+  });
+  document.getElementById("tabla-ks").innerHTML =
+    "<table><thead><tr><th class='num'>Longitud de m₁ (bloques)</th><th class='num'>Coste ingenuo</th><th class='num'>Coste Kelsey-Schneier</th><th class='num'>Factor de ahorro</th></tr></thead><tbody>" + ksRows + "</tbody></table>";
+
+  PyRunner.codeBlock(document.getElementById("py-second-preimage"), {
+    title: "segunda_preimagen.py",
+    code: `
+import hashlib, random, string, time
+
+BITS = 20
+NIBBLES = BITS // 4
+
+# m1 es un mensaje CONOCIDO y FIJO (a diferencia de la preimagen genérica,
+# aquí el atacante ya tiene el mensaje original completo, no solo su hash)
+m1 = "este es el mensaje original, publico y conocido"
+objetivo = hashlib.sha256(m1.encode()).hexdigest()[:NIBBLES]
+print(f"m1 = {m1!r}")
+print(f"H(m1) truncado a {BITS} bits = {objetivo}")
+
+inicio = time.time()
+intentos = 0
+while True:
+    m2 = "".join(random.choices(string.ascii_letters + " ", k=40))
+    if m2 == m1:
+        continue
+    h = hashlib.sha256(m2.encode()).hexdigest()[:NIBBLES]
+    intentos += 1
+    if h == objetivo:
+        print(f"¡Segunda preimagen encontrada tras {intentos} intentos!")
+        print(f"m2 = {m2!r}")
+        print(f"H(m2) truncado = {h}  (m2 != m1: {m2 != m1})")
+        break
+`,
+  });
+});
+</script>
+</body>
+</html>

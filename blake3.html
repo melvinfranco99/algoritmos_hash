@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BLAKE3 explicado paso a paso — algoritmos_hash</title>
+<meta name="description" content="BLAKE3 explicado desde cero: el árbol Merkle que permite hashear en paralelo, salida extensible, derive_key, y cómo programarlo (implementación de referencia en Python puro) y atacarlo.">
+<link rel="stylesheet" href="assets/js/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="assets/js/vendor/highlight/github-dark.min.css">
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="bar">
+    <a href="index.html" class="brand">algoritmos_<span>hash</span></a>
+    <nav class="mainnav">
+      <a href="index.html">Inicio</a>
+      <span class="group-label">Algoritmos</span>
+      <a href="sha1.html">SHA-1</a>
+      <a href="sha2.html">SHA-2</a>
+      <a href="sha3.html">SHA-3</a>
+      <a href="blake2.html">BLAKE2</a>
+      <a href="blake3.html">BLAKE3</a>
+      <span class="group-label">Seguridad</span>
+      <a href="avalancha.html">Avalancha</a>
+      <a href="colisiones.html">Colisiones</a>
+      <a href="preimagen.html">Preimagen</a>
+      <a href="segunda-preimagen.html">2ª Preimagen</a>
+    </nav>
+    <button id="theme-toggle" class="theme-toggle">🌙 Oscuro</button>
+  </div>
+</header>
+
+<div class="hero">
+  <span class="algo-badge badge-blake3">BLAKE3</span>
+  <span class="status good" style="margin-left:.5rem">Seguro — el más rápido de los cinco, por diseño</span>
+  <h1>BLAKE3: un árbol en vez de una cadena</h1>
+  <p class="lede">Publicado en 2020 como evolución directa de BLAKE2. Su gran ruptura conceptual: en vez de encadenar bloques uno detrás de otro, organiza el mensaje en un árbol Merkle que se puede hashear en paralelo — en varios núcleos de CPU a la vez.</p>
+</div>
+
+<main>
+
+<div class="toc">
+  <a href="#historia"><span class="n">1.</span>Historia</a>
+  <a href="#como-funciona"><span class="n">2.</span>Cómo funciona</a>
+  <a href="#matematicas"><span class="n">3.</span>Matemáticas</a>
+  <a href="#variantes"><span class="n">4.</span>Variantes</a>
+  <a href="#parametros"><span class="n">5.</span>Parámetros y rendimiento</a>
+  <a href="#ejemplos"><span class="n">6.</span>Ejemplos progresivos</a>
+  <a href="#juego"><span class="n">7.</span>Pruébalo / juega</a>
+  <a href="#seguridad"><span class="n">8.</span>¿Se puede romper?</a>
+  <a href="#python-programar"><span class="n">9.</span>Programarlo en Python</a>
+  <a href="#python-romper"><span class="n">10.</span>Romperlo en Python</a>
+</div>
+
+<section class="section" id="historia">
+  <h2><span class="num">1.</span>Historia y contexto</h2>
+  <p>
+    BLAKE3 (2020) lo diseñaron Jack O'Connor junto a Jean-Philippe Aumasson, Samuel Neves y Zooko
+    Wilcox-O'Hearn — los mismos autores de BLAKE2 (más O'Connor). Su función de compresión interna
+    es casi idéntica a la de BLAKE2s, reducida de 10 a 7 rondas (justificado por el enorme margen de
+    seguridad que dejó una década de criptoanálisis público sobre BLAKE/BLAKE2). El verdadero cambio
+    es estructural: sustituye la cadena secuencial por un <b>árbol Merkle</b>, lo que permite explotar
+    todos los núcleos de una CPU moderna (y sus unidades SIMD) a la vez sobre un único archivo.
+  </p>
+  <p>Se usa hoy en herramientas de sincronización e integridad de archivos, en el formato de
+  streaming verificado <b>Bao</b>, y cada vez más como opción rápida de checksum en herramientas de
+  desarrollo y ciencia de datos.</p>
+</section>
+
+<section class="section" id="como-funciona">
+  <h2><span class="num">2.</span>Cómo funciona, paso a paso</h2>
+  <p><b>Analogía sencilla:</b> en vez de una única trituradora por la que pasa todo el documento hoja
+  a hoja (SHA-2, BLAKE2), imagina una fotocopiadora que reparte el documento entre <i>muchos</i>
+  operarios a la vez, cada uno tritura su trozo por separado, y luego sus resultados se combinan por
+  parejas —como una llave de torneo— hasta llegar a un único resultado final.</p>
+
+  <h3>2.1 Fragmentación en "chunks"</h3>
+  <p>El mensaje se divide en trozos ("chunks") de 1024 bytes. Cada chunk se procesa de forma
+  independiente (y en paralelo entre chunks) usando una cadena interna de hasta 16 bloques de 64
+  bytes —esa parte sí es secuencial, como un mini-BLAKE2 dentro del chunk.</p>
+
+  <h3>2.2 Árbol Merkle de combinación</h3>
+  <p>El resultado de cada chunk es una hoja del árbol. Las hojas se combinan de dos en dos con la
+  misma función de compresión (pero marcadas con una bandera "nodo padre" distinta), subiendo de
+  nivel hasta llegar a una única <b>raíz</b>: ese es el hash final.</p>
+  <div id="diagram-tree"></div>
+  <p class="lede">Con un mensaje de 4 chunks (4 KB) como en el diagrama, los 4 chunks se pueden hashear
+  en 4 núcleos distintos simultáneamente, y solo la combinación final necesita esperar a que todos terminen.</p>
+</section>
+
+<section class="section" id="matematicas">
+  <h2><span class="num">3.</span>Matemáticas formales</h2>
+  <p>La función de mezcla <code>G</code> es la misma que la de BLAKE2s (ver su página), aplicada 7
+  veces (rondas) en vez de 10, sobre una matriz de estado 4×4 de palabras de 32 bits:</p>
+  <p>$$ a \leftarrow a+b+m_x,\quad d \leftarrow \operatorname{rotr}^{16}(d\oplus a),\quad
+     c \leftarrow c+d,\quad b \leftarrow \operatorname{rotr}^{12}(b\oplus c) $$</p>
+  <p>$$ a \leftarrow a+b+m_y,\quad d \leftarrow \operatorname{rotr}^{8}(d\oplus a),\quad
+     c \leftarrow c+d,\quad b \leftarrow \operatorname{rotr}^{7}(b\oplus c) $$</p>
+  <p>Lo distintivo de BLAKE3 son las <b>banderas de dominio</b> que se mezclan en cada llamada a la
+  función de compresión, para que la misma función sirva para cosas distintas sin ambigüedad:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Bandera</th><th>Cuándo se activa</th></tr></thead>
+      <tbody>
+        <tr><td><code>CHUNK_START</code> / <code>CHUNK_END</code></td><td>Primer/último bloque de 64 bytes dentro de un chunk.</td></tr>
+        <tr><td><code>PARENT</code></td><td>Al combinar dos nodos del árbol (hijos → padre).</td></tr>
+        <tr><td><code>ROOT</code></td><td>Solo en la combinación final: permite además generar salida extensible.</td></tr>
+        <tr><td><code>KEYED_HASH</code></td><td>Modo con clave (MAC integrado, como BLAKE2).</td></tr>
+        <tr><td><code>DERIVE_KEY_*</code></td><td>Modo función derivadora de claves (KDF) — único de BLAKE3.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Un nodo padre se calcula como <code>compress(clave, cv_izquierda ‖ cv_derecha, bandera=PARENT)</code>,
+  y la raíz final añade la bandera <code>ROOT</code>, que es lo que habilita repetir la compresión con
+  un contador creciente para producir salida de cualquier longitud (igual que SHAKE en SHA-3).</p>
+</section>
+
+<section class="section" id="variantes">
+  <h2><span class="num">4.</span>Variantes</h2>
+  <div class="grid-3">
+    <div class="card">
+      <h3 style="margin-top:0">Hash normal</h3>
+      <p style="margin-bottom:0">256 bits por defecto, extensible a cualquier longitud (XOF).</p>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">Hash con clave</h3>
+      <p style="margin-bottom:0">Igual que BLAKE2: MAC directo con una clave de 32 bytes, sin HMAC.</p>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">derive_key (KDF)</h3>
+      <p style="margin-bottom:0">Deriva claves distintas a partir de un contexto y un material — reemplaza a HKDF en una sola primitiva.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="parametros">
+  <h2><span class="num">5.</span>Parámetros y rendimiento</h2>
+  <div id="perf-chart"></div>
+  <p class="lede">El número de BLAKE3 no solo es alto por ronda más corta: al ser un árbol, escala
+  con el número de núcleos disponibles — hashear un archivo de 1 GB puede ir varias veces más rápido
+  en una máquina con 8 núcleos que en una con 1, algo que ninguno de los otros cuatro algoritmos de
+  esta web puede hacer de forma nativa sobre un solo hash.</p>
+</section>
+
+<section class="section" id="ejemplos">
+  <h2><span class="num">6.</span>Ejemplos progresivos</h2>
+  <h3>6.1 Lo más básico</h3>
+  <div id="basic-examples" class="table-wrap"></div>
+
+  <h3>6.2 Efecto avalancha</h3>
+  <div id="avalanche-demo"></div>
+</section>
+
+<section class="section" id="juego">
+  <h2><span class="num">7.</span>Pruébalo / juega</h2>
+  <h3>7.1 Calculadora en vivo</h3>
+  <div id="playground-blake3"></div>
+
+  <h3>7.2 Minijuego: "mina" un bloque</h3>
+  <div id="mining-blake3"></div>
+</section>
+
+<section class="section" id="seguridad">
+  <h2><span class="num">8.</span>¿Se puede romper BLAKE3?</h2>
+  <div class="callout good">
+    <span class="label">Sin roturas conocidas</span>
+    <p style="margin:0">
+      Al compartir función interna con BLAKE2s (con menos rondas, 7 en vez de 10), hereda buena parte
+      de su análisis previo. El criptoanálisis público hasta la fecha solo alcanza una fracción de
+      esas 7 rondas — sin amenazar la versión completa.
+    </p>
+  </div>
+  <div class="callout good">
+    <span class="label">Inmune a extensión de longitud, por diseño</span>
+    <p style="margin:0">
+      Igual que BLAKE2, la bandera <code>ROOT</code> solo se activa en el nodo final del árbol —
+      un valor que ya viste "final" no se puede reutilizar como si fuera un nodo intermedio sin
+      bandera. Además, al ser un árbol y no una cadena, ni siquiera existe un único "último bloque"
+      secuencial que extender: la propia estructura hace que el ataque no tenga ni sentido conceptual.
+    </p>
+  </div>
+</section>
+
+<section class="section" id="python-programar">
+  <h2><span class="num">9.</span>Programarlo en Python</h2>
+  <div class="callout warn">
+    <span class="label">Nota técnica</span>
+    <p style="margin:0">BLAKE3 no está en la librería estándar de Python, y el paquete oficial
+    <code>pip install blake3</code> usa código Rust compilado — no funciona dentro de Pyodide (que
+    solo ejecuta Python puro). Para que puedas ejecutarlo aquí mismo, esta página incluye una
+    <b>implementación de referencia en Python puro</b>, escrita a partir de la especificación oficial
+    y verificada contra el paquete oficial para más de 15 longitudes distintas de entrada, incluida
+    salida extensible, modo con clave y <code>derive_key</code>.</p>
+  </div>
+  <div id="py-basic"></div>
+</section>
+
+<section class="section" id="python-romper">
+  <h2><span class="num">10.</span>Romperlo en Python</h2>
+  <p>Reutilizamos la misma implementación de referencia para los ataques de fuerza bruta:</p>
+
+  <h3>10.1 Preimagen y paradoja del cumpleaños (versión truncada)</h3>
+  <div id="py-attacks"></div>
+</section>
+
+</main>
+
+<footer class="site-footer">
+  <p>Proyecto educativo <strong>algoritmos_hash</strong>.</p>
+  <p><a href="https://github.com/melvinfranco99/algoritmos_hash" target="_blank" rel="noopener">Código fuente en GitHub</a></p>
+</footer>
+
+<script src="assets/js/vendor/hash-wasm.min.js" defer></script>
+<script src="assets/js/vendor/sha3.min.js" defer></script>
+<script src="assets/js/hashutils.js" defer></script>
+<script src="assets/js/widgets.js" defer></script>
+<script src="assets/js/pyrunner.js" defer></script>
+<script src="assets/js/vendor/katex/katex.min.js" defer></script>
+<script src="assets/js/vendor/katex/auto-render.min.js" defer></script>
+<script src="assets/js/vendor/highlight/highlight.min.js" defer></script>
+<script src="assets/js/main.js" defer></script>
+<script defer>
+window.addEventListener("DOMContentLoaded", function () {
+  Widgets.renderMerkleTree(document.getElementById("diagram-tree"), 4);
+
+  Widgets.renderBarChart(document.getElementById("perf-chart"), [
+    { label: "BLAKE3", value: 7176, color: "var(--blake3)" },
+    { label: "SHA-1 (ref.)", value: 1937, color: "var(--sha1)" },
+    { label: "SHA-256 (ref.)", value: 1599, color: "var(--sha2)" },
+    { label: "SHA3-256 (ref.)", value: 410, color: "var(--sha3)" },
+    { label: "BLAKE2b (ref.)", value: 648, color: "var(--blake2)" },
+  ], { unit: " MB/s", ariaLabel: "Rendimiento comparado en MB/s" });
+
+  var basicAlgo = HashUtils.ALGORITHMS.find(a => a.id === "blake3");
+  Promise.all(["", "hola", "Hola"].map(t => basicAlgo.fn(t))).then(function (hs) {
+    document.getElementById("basic-examples").innerHTML =
+      "<table><thead><tr><th>Entrada</th><th>BLAKE3</th></tr></thead><tbody>" +
+      ["", "hola", "Hola"].map((t, i) => `<tr><td><code>${t === "" ? "'' (cadena vacía)" : t}</code></td><td style="font-family:var(--font-mono);font-size:.82rem">${hs[i]}</td></tr>`).join("") +
+      "</tbody></table>";
+  });
+
+  Widgets.AvalancheCompare(document.getElementById("avalanche-demo"), {
+    algos: [basicAlgo], base: "Hola Mundo 2026", modified: "Hola Mundo 2027",
+  });
+
+  Widgets.HashPlayground(document.getElementById("playground-blake3"), { algos: [basicAlgo], initial: "Escribe aquí" });
+  Widgets.MiningGame(document.getElementById("mining-blake3"), { algo: "blake3", prefix: "bloque-blake3-" });
+
+  var BLAKE3_REFERENCE = `
+IV = [0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
+      0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19]
+MSG_PERMUTATION = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8]
+CHUNK_START, CHUNK_END, PARENT, ROOT = 1, 2, 4, 8
+KEYED_HASH, DERIVE_KEY_CONTEXT, DERIVE_KEY_MATERIAL = 16, 32, 64
+CHUNK_LEN = 1024
+MASK32 = 0xFFFFFFFF
+
+def rotr(x, n):
+    return ((x >> n) | (x << (32 - n))) & MASK32
+
+def mix(s, a, b, c, d, mx, my):
+    s[a] = (s[a] + s[b] + mx) & MASK32
+    s[d] = rotr(s[d] ^ s[a], 16)
+    s[c] = (s[c] + s[d]) & MASK32
+    s[b] = rotr(s[b] ^ s[c], 12)
+    s[a] = (s[a] + s[b] + my) & MASK32
+    s[d] = rotr(s[d] ^ s[a], 8)
+    s[c] = (s[c] + s[d]) & MASK32
+    s[b] = rotr(s[b] ^ s[c], 7)
+
+def round_fn(state, m):
+    mix(state, 0, 4, 8, 12, m[0], m[1]); mix(state, 1, 5, 9, 13, m[2], m[3])
+    mix(state, 2, 6, 10, 14, m[4], m[5]); mix(state, 3, 7, 11, 15, m[6], m[7])
+    mix(state, 0, 5, 10, 15, m[8], m[9]); mix(state, 1, 6, 11, 12, m[10], m[11])
+    mix(state, 2, 7, 8, 13, m[12], m[13]); mix(state, 3, 4, 9, 14, m[14], m[15])
+
+def permute(m):
+    return [m[MSG_PERMUTATION[i]] for i in range(16)]
+
+def compress(cv, block_words, counter, block_len, flags):
+    state = list(cv) + IV[0:4] + [counter & MASK32, (counter >> 32) & MASK32, block_len, flags]
+    block = list(block_words)
+    for r in range(7):
+        round_fn(state, block)
+        if r != 6:
+            block = permute(block)
+    for i in range(8):
+        state[i] ^= state[i + 8]
+        state[i + 8] ^= cv[i]
+    return state
+
+def words_from_bytes(b):
+    b = b + b"\\x00" * (64 - len(b))
+    return [int.from_bytes(b[i:i+4], "little") for i in range(0, 64, 4)]
+
+class ChunkState:
+    def __init__(self, key_words, chunk_counter, flags):
+        self.chaining_value = list(key_words); self.chunk_counter = chunk_counter
+        self.block = b""; self.blocks_compressed = 0; self.flags = flags
+    def len(self):
+        return 64 * self.blocks_compressed + len(self.block)
+    def start_flag(self):
+        return CHUNK_START if self.blocks_compressed == 0 else 0
+    def update(self, data):
+        while data:
+            if len(self.block) == 64:
+                bw = words_from_bytes(self.block)
+                self.chaining_value = compress(self.chaining_value, bw, self.chunk_counter, 64, self.flags | self.start_flag())[0:8]
+                self.blocks_compressed += 1; self.block = b""
+            take = min(64 - len(self.block), len(data))
+            self.block += data[:take]; data = data[take:]
+    def output(self):
+        bw = words_from_bytes(self.block)
+        return Output(list(self.chaining_value), bw, self.chunk_counter, len(self.block), self.flags | self.start_flag() | CHUNK_END)
+
+class Output:
+    def __init__(self, input_cv, block_words, counter, block_len, flags):
+        self.input_cv = input_cv; self.block_words = block_words
+        self.counter = counter; self.block_len = block_len; self.flags = flags
+    def chaining_value(self):
+        return compress(self.input_cv, self.block_words, self.counter, self.block_len, self.flags)[0:8]
+    def root_output_bytes(self, out_len):
+        out, i = b"", 0
+        while len(out) < out_len:
+            words = compress(self.input_cv, self.block_words, i, self.block_len, self.flags | ROOT)
+            for w in words:
+                out += w.to_bytes(4, "little")
+            i += 1
+        return out[:out_len]
+
+def parent_output(left_cv, right_cv, key_words, flags):
+    return Output(list(key_words), left_cv + right_cv, 0, 64, flags | PARENT)
+
+class Blake3:
+    def __init__(self, key=None, derive_key_context=None):
+        if key is not None:
+            key_words, flags = words_from_bytes(key)[0:8], KEYED_HASH
+        elif derive_key_context is not None:
+            ctx = Blake3.__new__(Blake3); ctx._init_raw(IV, DERIVE_KEY_CONTEXT)
+            ctx.update(derive_key_context.encode() if isinstance(derive_key_context, str) else derive_key_context)
+            key_words, flags = words_from_bytes(ctx.digest(32))[0:8], DERIVE_KEY_MATERIAL
+        else:
+            key_words, flags = IV[0:8], 0
+        self._init_raw(key_words, flags)
+    def _init_raw(self, key_words, flags):
+        self.key_words = list(key_words); self.flags = flags
+        self.chunk_state = ChunkState(self.key_words, 0, self.flags); self.cv_stack = []
+    def _add_chunk_cv(self, new_cv, total_chunks):
+        while total_chunks & 1 == 0:
+            new_cv = parent_output(self.cv_stack.pop(), new_cv, self.key_words, self.flags).chaining_value()
+            total_chunks >>= 1
+        self.cv_stack.append(new_cv)
+    def update(self, data):
+        while data:
+            if self.chunk_state.len() == CHUNK_LEN:
+                chunk_cv = self.chunk_state.output().chaining_value()
+                total = self.chunk_state.chunk_counter + 1
+                self._add_chunk_cv(chunk_cv, total)
+                self.chunk_state = ChunkState(self.key_words, total, self.flags)
+            take = min(CHUNK_LEN - self.chunk_state.len(), len(data))
+            self.chunk_state.update(data[:take]); data = data[take:]
+    def digest(self, length=32):
+        output = self.chunk_state.output()
+        stack = list(self.cv_stack)
+        while stack:
+            output = parent_output(stack.pop(), output.chaining_value(), self.key_words, self.flags)
+        return output.root_output_bytes(length)
+    def hexdigest(self, length=32):
+        return self.digest(length).hex()
+
+def blake3_hex(data, length=32):
+    h = Blake3(); h.update(data); return h.hexdigest(length)
+`;
+
+  PyRunner.codeBlock(document.getElementById("py-basic"), {
+    title: "blake3_referencia.py — implementación pura en Python",
+    code: BLAKE3_REFERENCE + `
+# --- uso básico ---
+mensaje = "Hola, algoritmos_hash".encode("utf-8")
+print("BLAKE3:", blake3_hex(mensaje))
+print("BLAKE3 (16 bytes de salida):", blake3_hex(mensaje, 16))
+print("BLAKE3 (64 bytes de salida, XOF):", blake3_hex(mensaje, 64))
+
+# --- hash con clave ---
+clave = bytes(range(32))  # debe medir exactamente 32 bytes
+h = Blake3(key=clave)
+h.update(b"mensaje autenticado")
+print("BLAKE3 con clave:", h.hexdigest())
+
+# --- derive_key: derivar una subclave a partir de un contexto ---
+h2 = Blake3(derive_key_context="algoritmos_hash 2026-01-01 sesion de ejemplo")
+h2.update(b"material de entrada, p.ej. una clave maestra")
+print("clave derivada:", h2.hexdigest())
+
+# verificación cruzada frente a vectores oficiales conocidos
+assert blake3_hex(b"") == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+assert blake3_hex(b"abc") == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+print("\\nvectores de prueba oficiales: OK")
+`,
+  });
+
+  PyRunner.codeBlock(document.getElementById("py-attacks"), {
+    title: "romper_blake3.py",
+    code: BLAKE3_REFERENCE + `
+import random, string, time
+
+# nota: esta implementacion en Python puro es mucho mas lenta que las
+# versiones en WASM/nativas de la pagina, asi que usamos menos bits para
+# que el ataque termine en unos segundos dentro del navegador
+BITS = 16
+NIBBLES = BITS // 4
+
+# --- 1) fuerza bruta de preimagen (version truncada) ---
+secreto = "no-lo-sabes"
+objetivo = blake3_hex(secreto.encode())[:NIBBLES]
+print(f"[preimagen] buscando los primeros {BITS} bits: {objetivo}")
+inicio = time.time(); intentos = 0
+while True:
+    candidato = "".join(random.choices(string.ascii_letters + string.digits, k=12))
+    h = blake3_hex(candidato.encode())[:NIBBLES]
+    intentos += 1
+    if h == objetivo:
+        print(f"  encontrado '{candidato}' -> {h} en {intentos} intentos ({time.time()-inicio:.2f}s)")
+        break
+
+# --- 2) paradoja del cumpleaños (version truncada) ---
+BITS2 = 24
+NIBBLES2 = BITS2 // 4
+vistos = {}
+intentos2 = 0
+while True:
+    candidato = "".join(random.choices(string.ascii_letters, k=10))
+    h = blake3_hex(candidato.encode())[:NIBBLES2]
+    intentos2 += 1
+    if h in vistos:
+        print(f"[cumpleanos] colision tras {intentos2} intentos: '{vistos[h]}' y '{candidato}' -> {h}")
+        break
+    vistos[h] = candidato
+
+esperado = int(1.25 * (2 ** BITS2) ** 0.5)
+print(f"[cumpleanos] teoria: ~{esperado} intentos esperados")
+`,
+  });
+});
+</script>
+</body>
+</html>

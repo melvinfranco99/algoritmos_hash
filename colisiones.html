@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Colisiones y la paradoja del cumpleaños — algoritmos_hash</title>
+<meta name="description" content="Qué es una colisión de hash, la paradoja del cumpleaños, el ataque SHAttered a SHA-1, una calculadora de probabilidad, un simulador en vivo y Python.">
+<link rel="stylesheet" href="assets/js/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="assets/js/vendor/highlight/github-dark.min.css">
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="bar">
+    <a href="index.html" class="brand">algoritmos_<span>hash</span></a>
+    <nav class="mainnav">
+      <a href="index.html">Inicio</a>
+      <span class="group-label">Algoritmos</span>
+      <a href="sha1.html">SHA-1</a>
+      <a href="sha2.html">SHA-2</a>
+      <a href="sha3.html">SHA-3</a>
+      <a href="blake2.html">BLAKE2</a>
+      <a href="blake3.html">BLAKE3</a>
+      <span class="group-label">Seguridad</span>
+      <a href="avalancha.html">Avalancha</a>
+      <a href="colisiones.html">Colisiones</a>
+      <a href="preimagen.html">Preimagen</a>
+      <a href="segunda-preimagen.html">2ª Preimagen</a>
+    </nav>
+    <button id="theme-toggle" class="theme-toggle">🌙 Oscuro</button>
+  </div>
+</header>
+
+<div class="hero">
+  <div class="kicker">Estudio de seguridad · 2 de 4</div>
+  <h1>💥 Colisiones y la paradoja del cumpleaños</h1>
+  <p class="lede">Una colisión es encontrar dos mensajes distintos con el mismo hash. Parece que
+  debería costar <code>2^n</code> intentos — pero la paradoja del cumpleaños dice que en realidad
+  cuesta solo <code>2^(n/2)</code>, la raíz cuadrada de esa cifra. Esa diferencia es la que rompió SHA-1.</p>
+</div>
+
+<main>
+
+<div class="toc">
+  <a href="#definicion"><span class="n">1.</span>Definición formal</a>
+  <a href="#cumpleanos"><span class="n">2.</span>La paradoja del cumpleaños</a>
+  <a href="#calculadora"><span class="n">3.</span>Calculadora de probabilidad</a>
+  <a href="#crecimiento"><span class="n">4.</span>Cuánto es realmente 2^(n/2)</a>
+  <a href="#shattered"><span class="n">5.</span>Caso real: SHAttered</a>
+  <a href="#tabla"><span class="n">6.</span>Tabla comparativa</a>
+  <a href="#juego"><span class="n">7.</span>Simulador en vivo</a>
+  <a href="#python"><span class="n">8.</span>Python</a>
+</div>
+
+<section class="section" id="definicion">
+  <h2><span class="num">1.</span>Definición formal</h2>
+  <p>Una función hash <code>H</code> es resistente a colisiones si no es factible encontrar
+  ningún par <code>m₁ ≠ m₂</code> tal que:</p>
+  <p>$$ H(m_1) = H(m_2) $$</p>
+  <p>Nótese la diferencia con la (segunda) preimagen: aquí el atacante puede elegir <b>ambos</b>
+  mensajes libremente — no tiene que igualar un hash concreto dado de antemano. Esa libertad extra
+  es precisamente lo que hace que las colisiones sean mucho más baratas de encontrar que una
+  preimagen (ver la <a href="preimagen.html">página de preimagen</a>).</p>
+</section>
+
+<section class="section" id="cumpleanos">
+  <h2><span class="num">2.</span>La paradoja del cumpleaños</h2>
+  <p>
+    En una habitación con solo <b>23 personas</b>, la probabilidad de que dos compartan cumpleaños
+    ya supera el 50% — aunque hay 365 días posibles. La razón: no comparas una persona contra todas
+    las demás (23 comparaciones), comparas <b>todos los pares posibles</b>
+    (<code>23×22/2 = 253</code> pares). El número de pares crece cuadráticamente, no linealmente.
+  </p>
+  <p>Para un hash de <code>n</code> bits (equivalente a <code>N = 2^n</code> "días" posibles), la
+  probabilidad de colisión tras generar <code>k</code> hashes aleatorios es aproximadamente:</p>
+  <p>$$ P(\text{colisión}) \approx 1 - e^{-k^2 / (2N)} $$</p>
+  <p>Despejando para <code>P = 0.5</code>, el número de intentos necesario para tener un 50% de
+  probabilidad de colisión es:</p>
+  <p>$$ k_{50\%} \approx 1.1774 \sqrt{N} = 1.1774 \cdot 2^{n/2} $$</p>
+  <p>Por eso decimos que la resistencia real a colisiones de un hash de <code>n</code> bits es
+  <code>2^(n/2)</code> y no <code>2^n</code>: es la "cuenta de la vieja" de la criptografía, y hay
+  que diseñar el tamaño de salida pensando en ella desde el principio.</p>
+</section>
+
+<section class="section" id="calculadora">
+  <h2><span class="num">3.</span>Calculadora de probabilidad</h2>
+  <p>Introduce cuántos hashes se han generado y de cuántos bits es la salida:</p>
+  <div class="playground">
+    <div class="grid-2">
+      <div>
+        <label><b>Bits de salida (n)</b></label>
+        <input type="number" id="calc-bits" value="128" min="8" max="512" style="width:100%;padding:.5rem;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface-2);color:var(--text-primary)">
+      </div>
+      <div>
+        <label><b>Número de hashes generados (k)</b></label>
+        <input type="text" id="calc-k" value="1e18" style="width:100%;padding:.5rem;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface-2);color:var(--text-primary)">
+      </div>
+    </div>
+    <div id="calc-result" style="margin-top:1rem;font-size:1.1rem"></div>
+  </div>
+</section>
+
+<section class="section" id="crecimiento">
+  <h2><span class="num">4.</span>Cuánto es realmente 2^(n/2)</h2>
+  <p>Comparativa en escala logarítmica del coste de romper resistencia a preimagen (<code>2^n</code>)
+  frente a colisiones (<code>2^(n/2)</code>) según el tamaño de salida:</p>
+  <div id="growth-chart"></div>
+</section>
+
+<section class="section" id="shattered">
+  <h2><span class="num">5.</span>Caso real: SHAttered (SHA-1, 2017)</h2>
+  <div class="callout danger">
+    <span class="label">La primera colisión práctica contra un hash muy usado</span>
+    <p style="margin:0">
+      SHA-1 produce 160 bits, así que el límite teórico de colisión por cumpleaños es
+      <code>2^80</code>. Google y el CWI de Ámsterdam lo lograron en <code>2^63.1</code>
+      evaluaciones — <b>250 veces menos</b> de lo que debería costar un hash de 160 bits sin
+      debilidades. Eso demuestra que el diseño interno de SHA-1 tiene un atajo matemático real, no
+      solo que 160 bits se hayan quedado cortos con el tiempo. Puedes leer los detalles completos
+      en la <a href="sha1.html#seguridad">página de SHA-1</a>.
+    </p>
+  </div>
+</section>
+
+<section class="section" id="tabla">
+  <h2><span class="num">6.</span>Tabla comparativa</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Algoritmo</th><th class="num">Salida</th><th class="num">Límite genérico (2^(n/2))</th><th>Mejor ataque conocido</th></tr></thead>
+      <tbody>
+        <tr><td><span class="algo-badge badge-sha1">SHA-1</span></td><td class="num">160 bits</td><td class="num">2^80</td><td><span class="status critical">2^63.1 (roto, práctico)</span></td></tr>
+        <tr><td><span class="algo-badge badge-sha2">SHA-256</span></td><td class="num">256 bits</td><td class="num">2^128</td><td><span class="status good">Ninguno mejor que el genérico</span></td></tr>
+        <tr><td><span class="algo-badge badge-sha3">SHA3-256</span></td><td class="num">256 bits</td><td class="num">2^128</td><td><span class="status good">Ninguno mejor que el genérico</span></td></tr>
+        <tr><td><span class="algo-badge badge-blake2">BLAKE2b-256</span></td><td class="num">256 bits</td><td class="num">2^128</td><td><span class="status good">Ninguno mejor que el genérico</span></td></tr>
+        <tr><td><span class="algo-badge badge-blake3">BLAKE3</span></td><td class="num">256 bits</td><td class="num">2^128</td><td><span class="status good">Ninguno mejor que el genérico</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="section" id="juego">
+  <h2><span class="num">7.</span>Simulador en vivo</h2>
+  <p>Trunca el hash a pocos bits para poder ver una colisión real en segundos —el mismo principio matemático que rompió SHA-1, a escala de juguete:</p>
+  <div id="birthday-game"></div>
+</section>
+
+<section class="section" id="python">
+  <h2><span class="num">8.</span>Python</h2>
+  <div id="py-birthday"></div>
+</section>
+
+</main>
+
+<footer class="site-footer">
+  <p>Proyecto educativo <strong>algoritmos_hash</strong>.</p>
+  <p><a href="https://github.com/melvinfranco99/algoritmos_hash" target="_blank" rel="noopener">Código fuente en GitHub</a></p>
+</footer>
+
+<script src="assets/js/vendor/hash-wasm.min.js" defer></script>
+<script src="assets/js/vendor/sha3.min.js" defer></script>
+<script src="assets/js/hashutils.js" defer></script>
+<script src="assets/js/widgets.js" defer></script>
+<script src="assets/js/pyrunner.js" defer></script>
+<script src="assets/js/vendor/katex/katex.min.js" defer></script>
+<script src="assets/js/vendor/katex/auto-render.min.js" defer></script>
+<script src="assets/js/vendor/highlight/highlight.min.js" defer></script>
+<script src="assets/js/main.js" defer></script>
+<script defer>
+window.addEventListener("DOMContentLoaded", function () {
+  function updateCalc() {
+    var n = Number(document.getElementById("calc-bits").value);
+    var k = Number(document.getElementById("calc-k").value);
+    var N = Math.pow(2, n);
+    var exponent = -(k * k) / (2 * N);
+    var p = 1 - Math.exp(exponent);
+    var pct = (p * 100);
+    var text;
+    if (!isFinite(N) || n > 1024) {
+      text = "n demasiado grande para calcular en JavaScript de forma directa, pero la probabilidad sería prácticamente 0.";
+    } else if (pct < 0.0000001) {
+      text = "Probabilidad de colisión: prácticamente 0 (" + p.toExponential(3) + ")";
+    } else {
+      text = "Probabilidad de colisión: <b>" + (pct > 99.999 ? ">99.999%" : pct.toPrecision(4) + "%") + "</b>";
+    }
+    document.getElementById("calc-result").innerHTML = text +
+      "<br><span class='lede'>k₅₀% (intentos para 50% de probabilidad) ≈ 1.1774 × 2^" + (n/2).toFixed(1) + " ≈ " + (1.1774 * Math.sqrt(N)).toExponential(3) + "</span>";
+  }
+  document.getElementById("calc-bits").addEventListener("input", updateCalc);
+  document.getElementById("calc-k").addEventListener("input", updateCalc);
+  updateCalc();
+
+  var bitsRange = [32, 48, 64, 80, 96, 128, 160, 192, 224, 256];
+  Widgets.renderLogLineChart(document.getElementById("growth-chart"), [
+    { label: "preimagen 2^n", color: "var(--div-neg)", points: bitsRange.map(n => ({ x: n, y: Math.pow(2, n) })) },
+    { label: "colisión 2^(n/2)", color: "var(--seq-450)", points: bitsRange.map(n => ({ x: n, y: Math.pow(2, n/2) })) },
+  ], { xTicks: bitsRange, ariaLabel: "Crecimiento de 2^n frente a 2^(n/2)" });
+
+  Widgets.BirthdayGame(document.getElementById("birthday-game"), { algo: "sha256", bits: 20 });
+
+  PyRunner.codeBlock(document.getElementById("py-birthday"), {
+    title: "cumpleanos.py",
+    code: `
+import hashlib, random, string, math
+
+def probabilidad_colision(n_bits, k):
+    N = 2 ** n_bits
+    return 1 - math.exp(-(k ** 2) / (2 * N))
+
+# ¿cuantos hashes de 128 bits hacen falta para un 50% de probabilidad?
+n = 128
+k50 = 1.1774 * math.sqrt(2 ** n)
+print(f"Para n={n} bits, k50% = {k50:.3e} intentos")
+print(f"P(colision) con la mitad de esos intentos: {probabilidad_colision(n, k50/2):.4f}")
+print(f"P(colision) con esos mismos intentos     : {probabilidad_colision(n, k50):.4f}")
+print(f"P(colision) con el doble de esos intentos: {probabilidad_colision(n, k50*2):.4f}")
+
+print()
+print("--- demo real con SHA-256 truncado a pocos bits ---")
+BITS = 24
+NIBBLES = BITS // 4
+vistos = {}
+intentos = 0
+while True:
+    candidato = "".join(random.choices(string.ascii_letters, k=10))
+    h = hashlib.sha256(candidato.encode()).hexdigest()[:NIBBLES]
+    intentos += 1
+    if h in vistos:
+        print(f"Colision tras {intentos} intentos: '{vistos[h]}' y '{candidato}' -> {h}")
+        break
+    vistos[h] = candidato
+print(f"Teoria (k50%): ~{1.1774 * math.sqrt(2**BITS):.0f} intentos")
+`,
+  });
+});
+</script>
+</body>
+</html>

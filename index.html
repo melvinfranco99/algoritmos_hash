@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>algoritmos_hash — SHA-1, SHA-2, SHA-3, BLAKE2, BLAKE3 explicados</title>
+<meta name="description" content="Web educativa sobre funciones hash criptográficas: SHA-1, SHA-2, SHA-3, BLAKE2 y BLAKE3, con demos interactivas, matemáticas, Python en vivo y un estudio de avalancha, colisiones, preimagen y segunda preimagen.">
+<link rel="stylesheet" href="assets/js/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="assets/js/vendor/highlight/github-dark.min.css">
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="bar">
+    <a href="index.html" class="brand">algoritmos_<span>hash</span></a>
+    <nav class="mainnav">
+      <a href="index.html">Inicio</a>
+      <span class="group-label">Algoritmos</span>
+      <a href="sha1.html">SHA-1</a>
+      <a href="sha2.html">SHA-2</a>
+      <a href="sha3.html">SHA-3</a>
+      <a href="blake2.html">BLAKE2</a>
+      <a href="blake3.html">BLAKE3</a>
+      <span class="group-label">Seguridad</span>
+      <a href="avalancha.html">Avalancha</a>
+      <a href="colisiones.html">Colisiones</a>
+      <a href="preimagen.html">Preimagen</a>
+      <a href="segunda-preimagen.html">2ª Preimagen</a>
+    </nav>
+    <button id="theme-toggle" class="theme-toggle">🌙 Oscuro</button>
+  </div>
+</header>
+
+<div class="hero">
+  <div class="kicker">Criptografía moderna · funciones hash</div>
+  <h1>Entiende SHA-1, SHA-2, SHA-3, BLAKE2 y BLAKE3 de verdad</h1>
+  <p class="lede">
+    Una función hash convierte cualquier cantidad de datos —una palabra, un libro entero, un vídeo—
+    en una huella de tamaño fijo. Esta web explica paso a paso cómo funcionan cinco de las familias
+    de hash más usadas, con matemáticas, diagramas, código Python ejecutable en el navegador y
+    juegos para probar en carne propia por qué son (o no son) seguras.
+  </p>
+</div>
+
+<main>
+
+<section class="section">
+  <h2><span class="num">0.</span>¿Qué es un hash criptográfico?</h2>
+  <p>
+    Formalmente, una función hash es una aplicación <code>H: {0,1}* → {0,1}ⁿ</code> que toma una
+    entrada de longitud arbitraria y produce una salida de longitud fija <code>n</code> (por ejemplo
+    256 bits). Para que sirva en criptografía debe cumplir, además, tres propiedades que se estudian
+    en detalle en las páginas de seguridad de este sitio:
+  </p>
+  <div class="grid-3">
+    <div class="card">
+      <h3 style="margin-top:0">Resistencia a preimagen</h3>
+      <p style="margin-bottom:0">Dado <code>h</code>, no debe ser factible encontrar ningún <code>m</code> con <code>H(m)=h</code>.</p>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">Resistencia a 2ª preimagen</h3>
+      <p style="margin-bottom:0">Dado <code>m₁</code>, no debe ser factible encontrar <code>m₂≠m₁</code> con el mismo hash.</p>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">Resistencia a colisiones</h3>
+      <p style="margin-bottom:0">No debe ser factible encontrar ningún par <code>m₁≠m₂</code> con <code>H(m₁)=H(m₂)</code>.</p>
+    </div>
+  </div>
+  <p>
+    A esto se añade el <a href="avalancha.html">efecto avalancha</a>: cambiar un solo bit de la
+    entrada debe cambiar, en promedio, la mitad de los bits de la salida — de forma que la salida
+    no da ninguna pista sobre lo que se modificó.
+  </p>
+</section>
+
+<section class="section">
+  <h2><span class="num">1.</span>Los cinco algoritmos, en una tabla</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Algoritmo</th><th>Año</th><th>Autor(es)</th><th>Estructura interna</th>
+          <th class="num">Salida (bits)</th><th>Estado actual</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="algo-badge badge-sha1">SHA-1</span></td>
+          <td>1995</td><td>NSA / NIST</td><td>Merkle–Damgård</td>
+          <td class="num">160</td>
+          <td><span class="status critical">Roto (colisiones)</span></td>
+        </tr>
+        <tr>
+          <td><span class="algo-badge badge-sha2">SHA-2</span></td>
+          <td>2001</td><td>NSA / NIST</td><td>Merkle–Damgård</td>
+          <td class="num">224–512</td>
+          <td><span class="status good">Seguro</span></td>
+        </tr>
+        <tr>
+          <td><span class="algo-badge badge-sha3">SHA-3</span></td>
+          <td>2015</td><td>Bertoni, Daemen, Peeters, Van Assche (Keccak)</td><td>Esponja (Keccak-f)</td>
+          <td class="num">224–512</td>
+          <td><span class="status good">Seguro</span></td>
+        </tr>
+        <tr>
+          <td><span class="algo-badge badge-blake2">BLAKE2</span></td>
+          <td>2012</td><td>Aumasson, Neves, Wilcox-O'Hearn, Winnerlein</td><td>HAIFA / ChaCha</td>
+          <td class="num">hasta 512</td>
+          <td><span class="status good">Seguro</span></td>
+        </tr>
+        <tr>
+          <td><span class="algo-badge badge-blake3">BLAKE3</span></td>
+          <td>2020</td><td>Aumasson, O'Connor, Neves, Winnerlein</td><td>Árbol Merkle</td>
+          <td class="num">extensible (XOF)</td>
+          <td><span class="status good">Seguro</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="lede">Haz clic en cualquier algoritmo del menú superior para su página completa: historia, matemáticas, variantes, demos, Python para programarlo y Python para intentar romperlo.</p>
+</section>
+
+<section class="section">
+  <h2><span class="num">2.</span>Pruébalo ya: los cinco a la vez</h2>
+  <p>Escribe cualquier texto y observa en vivo el hash que produce cada algoritmo (todo se calcula en tu navegador, nada se envía a ningún servidor).</p>
+  <div id="playground"></div>
+</section>
+
+<section class="section">
+  <h2><span class="num">3.</span>Estudio de seguridad transversal</h2>
+  <p>Estas cuatro páginas comparan los cinco algoritmos frente a los cuatro ataques fundamentales, con la matemática detrás, gráficos, juegos y scripts Python:</p>
+  <div class="grid-2">
+    <a href="avalancha.html" class="card" style="text-decoration:none;color:inherit;display:block">
+      <h3 style="margin-top:0">🌊 Efecto avalancha</h3>
+      <p style="margin-bottom:0;color:var(--text-secondary)">¿Cuánto cambia la salida si cambio un solo bit de la entrada? Comparativa visual de los 5 algoritmos.</p>
+    </a>
+    <a href="colisiones.html" class="card" style="text-decoration:none;color:inherit;display:block">
+      <h3 style="margin-top:0">💥 Colisiones</h3>
+      <p style="margin-bottom:0;color:var(--text-secondary)">La paradoja del cumpleaños, el ataque SHAttered a SHA-1, y un simulador de colisiones en vivo.</p>
+    </a>
+    <a href="preimagen.html" class="card" style="text-decoration:none;color:inherit;display:block">
+      <h3 style="margin-top:0">🎯 Preimagen</h3>
+      <p style="margin-bottom:0;color:var(--text-secondary)">Fuerza bruta contrarreloj y por qué 2²⁵⁶ intentos es un número inconcebiblemente grande.</p>
+    </a>
+    <a href="segunda-preimagen.html" class="card" style="text-decoration:none;color:inherit;display:block">
+      <h3 style="margin-top:0">🪞 Segunda preimagen</h3>
+      <p style="margin-bottom:0;color:var(--text-secondary)">El ataque de extensión de longitud (length-extension) y el ataque de mensaje largo de Kelsey-Schneier.</p>
+    </a>
+  </div>
+</section>
+
+<section class="section">
+  <h2><span class="num">4.</span>Verificación técnica de esta web</h2>
+  <p class="lede">Para que confíes en las demos: este panel recalcula los cinco algoritmos contra vectores de prueba oficiales y comprueba que coinciden byte a byte.</p>
+  <div id="selftest" class="table-wrap"></div>
+</section>
+
+</main>
+
+<footer class="site-footer">
+  <p>Proyecto educativo <strong>algoritmos_hash</strong> — funciones hash explicadas de forma progresiva, con matemáticas, demos y Python.</p>
+  <p><a href="https://github.com/melvinfranco99/algoritmos_hash" target="_blank" rel="noopener">Código fuente en GitHub</a></p>
+</footer>
+
+<script src="assets/js/vendor/hash-wasm.min.js" defer></script>
+<script src="assets/js/vendor/sha3.min.js" defer></script>
+<script src="assets/js/hashutils.js" defer></script>
+<script src="assets/js/widgets.js" defer></script>
+<script src="assets/js/vendor/katex/katex.min.js" defer></script>
+<script src="assets/js/vendor/katex/auto-render.min.js" defer></script>
+<script src="assets/js/vendor/highlight/highlight.min.js" defer></script>
+<script src="assets/js/main.js" defer></script>
+<script defer>
+window.addEventListener("DOMContentLoaded", function () {
+  Widgets.HashPlayground(document.getElementById("playground"), { initial: "Hola, algoritmos_hash" });
+
+  HashUtils.selfTest().then(function (results) {
+    var rows = results.map(function (r) {
+      return "<tr><td>" + r.name + "</td>" +
+        "<td class='num'><span class=\"status " + (r.pass ? "good" : "critical") + "\">" + (r.pass ? "OK" : "FALLO") + "</span></td>" +
+        "<td style='font-family:var(--font-mono);font-size:.78rem'>" + r.got + "</td></tr>";
+    }).join("");
+    document.getElementById("selftest").innerHTML =
+      "<table><thead><tr><th>Vector de prueba</th><th class='num'>Resultado</th><th>Hash calculado</th></tr></thead><tbody>" + rows + "</tbody></table>";
+  });
+});
+</script>
+</body>
+</html>
